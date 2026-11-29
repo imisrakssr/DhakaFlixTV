@@ -3,6 +3,7 @@ package com.israk.dhakaflix.player
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -313,7 +314,10 @@ private fun SubtitleOverlay(text: String, raised: Boolean, scale: Float, color: 
     }
 }
 
-/** "+30s" bubble and a thin progress line while seeking with the controls hidden. */
+/**
+ * Seeking from the remote with the overlay closed: only a slim bar at the bottom — the target time, the
+ * total, and how far you've moved (+2:30) — gone a moment after you let go.
+ */
 @Composable
 private fun SeekFlash(c: PlayerController) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -323,24 +327,34 @@ private fun SeekFlash(c: PlayerController) {
         now = SystemClock.elapsedRealtime()
     }
     val visible = !c.controlsVisible && c.seekFlashAt > 0 && now - c.seekFlashAt < 1200
-    AnimatedVisibility(visible, enter = fadeIn() + scaleIn(initialScale = .9f), exit = fadeOut()) {
+    AnimatedVisibility(visible, enter = fadeIn(tween(120)), exit = fadeOut(tween(300))) {
         Box(Modifier.fillMaxSize()) {
-            val d = c.seekFlashDelta / 1000
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-            ThumbImage(c)
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.glass(RoundedCornerShape(50), tint = .14f).padding(horizontal = 22.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(if (d >= 0) AppIcons.Forward else AppIcons.Rewind, null, tint = Color.White, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(10.dp))
-                Text((if (d >= 0) "+" else "−") + "${kotlin.math.abs(d)}s   ·   " + fmtTime(c.position), color = Color.White, style = MaterialTheme.typography.titleMedium)
-            }
-            }
+            val accent = LocalAccent.current
             val frac = if (c.duration > 0) (c.position.toFloat() / c.duration).coerceIn(0f, 1f) else 0f
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = .2f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(frac).background(LocalAccent.current))
+            val off = if (c.seekFrom >= 0) c.position - c.seekFrom else 0L
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .65f))))
+                    .padding(start = 48.dp, end = 48.dp, top = 28.dp, bottom = 26.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(fmtTime(c.position), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        (if (off >= 0) "+" else "−") + fmtTime(kotlin.math.abs(off)),
+                        color = accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.background(Color.White.copy(alpha = .10f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 2.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (c.duration > 0) Text(fmtTime(c.duration), color = Color.White.copy(alpha = .7f), style = MaterialTheme.typography.titleSmall)
+                }
+                Spacer(Modifier.height(10.dp))
+                BoxWithConstraints(Modifier.fillMaxWidth().height(12.dp), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .22f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(frac).background(accent))
+                    }
+                    Box(Modifier.offset(x = maxWidth * frac - 6.dp).size(12.dp).clip(CircleShape).background(Color.White))
+                }
             }
         }
     }
@@ -508,8 +522,8 @@ private fun SeekBar(c: PlayerController) {
             .onKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (ev.key) {
-                    Key.DirectionLeft -> { c.seekBy(-10_000); true }
-                    Key.DirectionRight -> { c.seekBy(10_000); true }
+                    Key.DirectionLeft -> { c.seekKey(-1, ev.nativeKeyEvent.repeatCount, reveal = true); true }
+                    Key.DirectionRight -> { c.seekKey(1, ev.nativeKeyEvent.repeatCount, reveal = true); true }
                     Key.DirectionCenter, Key.Enter -> { c.togglePlay(); true }
                     else -> false
                 }

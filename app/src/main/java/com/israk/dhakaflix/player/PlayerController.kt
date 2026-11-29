@@ -516,11 +516,44 @@ class PlayerController(
         showControls()
     }
 
-    fun seekBy(delta: Long) {
+    /** Where the current run of seeking started (for the "+2:30" offset). */
+    var seekFrom by mutableLongStateOf(-1L)
+        private set
+
+    // ---- remote LEFT/RIGHT: progressive seeking (10 s → 30 s → 1 min → 3 min the longer you keep going)
+    private var runDir = 0
+    private var runStart = 0L
+    private var lastPress = 0L
+    private var lastStep = 0L
+
+    /**
+     * One LEFT/RIGHT press (or key-repeat while held). Taps in quick succession and holding both speed up:
+     * 10 s steps for the first 1.5 s, then 30 s, then 1 min after 3.5 s, 3 min after 6 s. Changing direction
+     * or pausing over ~1 s starts again at 10 s. [reveal] = false keeps the control overlay closed (only the
+     * small seek bar at the bottom shows).
+     */
+    fun seekKey(dir: Int, repeat: Int, reveal: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (dir != runDir || now - lastPress > 1100) { runDir = dir; runStart = now; lastStep = 0L }
+        lastPress = now
+        // a held key repeats ~20 times a second: take a step at most every 130 ms so it stays controllable
+        if (repeat > 0 && now - lastStep < 130) return
+        lastStep = now
+        val held = now - runStart
+        val step = when {
+            held < 1_500 -> 10_000L
+            held < 3_500 -> 30_000L
+            held < 6_000 -> 60_000L
+            else -> 180_000L
+        }
+        seekBy(dir * step, reveal)
+    }
+
+    fun seekBy(delta: Long, reveal: Boolean = true) {
         val e = engine ?: return
         val now = SystemClock.elapsedRealtime()
         val fresh = !(seekTarget >= 0 && now - seekAt < 1200)
-        if (fresh) seekOrigin = e.position
+        if (fresh) { seekOrigin = e.position; seekFrom = e.position }
         val base = if (!fresh) seekTarget else e.position
         val max = if (duration > 0) duration - 1000 else Long.MAX_VALUE
         val t = (base + delta).coerceIn(0, max)
@@ -539,8 +572,9 @@ class PlayerController(
             seekFlashDelta = if (now - seekFlashAt < 1500) seekFlashDelta + delta else delta
             seekFlashAt = now
         }
-        // bring the seek bar up so its preview thumbnail shows where you're going
-        showControls()
+        // with the overlay open, keep it open while seeking; from the remote with it closed, only the small
+        // bottom seek bar shows
+        if (reveal || controlsVisible) showControls()
     }
 
     /** A 30 s – 3 min jump forward in the first 10 minutes of an episode is almost always "skip the intro". */
@@ -763,8 +797,8 @@ class PlayerController(
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_SPACE -> { if (down && e.repeatCount == 0) togglePlay(); return true }
             KeyEvent.KEYCODE_MEDIA_PLAY -> { if (down) { engine?.play(); showControls() }; return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (down) { engine?.pause(); showControls() }; return true }
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seekBy(30_000); return true }
-            KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seekBy(-30_000); return true }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) seekKey(1, e.repeatCount, reveal = false); return true }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) seekKey(-1, e.repeatCount, reveal = false); return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { if (down && hasNext) next(); return true }
         }
         if (pauseInfo) {
@@ -786,8 +820,9 @@ class PlayerController(
                 if (down && e.repeatCount == 0) { if (showSkipIntro) skipIntro() else if (showUpNext) next() else togglePlay() }
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_LEFT -> { if (down) seekBy(-step(e)); return true }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) seekBy(step(e)); return true }
+            // seek straight away, without opening the control overlay
+            KeyEvent.KEYCODE_DPAD_LEFT -> { if (down) seekKey(-1, e.repeatCount, reveal = false); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) seekKey(1, e.repeatCount, reveal = false); return true }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
                 if (down) showControls(); return true
             }
@@ -795,7 +830,6 @@ class PlayerController(
         return false
     }
 
-    private fun step(e: KeyEvent): Long = 10_000L * (1 + (e.repeatCount / 4)).coerceAtMost(6)
 
     private fun onBack() {
         when {
