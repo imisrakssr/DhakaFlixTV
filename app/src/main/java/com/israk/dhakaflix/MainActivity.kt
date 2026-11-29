@@ -53,6 +53,10 @@ class MainActivity : ComponentActivity() {
             val gap = if (app.lowEnd) 6_000L else 0L
             var first = true
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // Simkl first, right when the app opens: it's light (one "anything changed?" call, then only
+                // the changes), so watched marks and Continue Watching are up to date straight away — every time
+                // the app comes to the front, unless it synced in the last minute
+                app.library.simkl.syncIfStale(60_000L)
                 // (not on an empty library: then the first fill starts right away)
                 if (first && app.lowEnd && app.db.items().countFlow().first() > 0) delay(15_000)
                 first = false
