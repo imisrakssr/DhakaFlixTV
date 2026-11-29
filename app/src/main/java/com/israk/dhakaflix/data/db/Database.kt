@@ -226,6 +226,9 @@ abstract class ItemDao {
     @Query("SELECT COUNT(*) FROM items WHERE metaState = 0")
     abstract suspend fun pendingNow(): Int
 
+    @Query("SELECT COUNT(*) FROM items WHERE metaState = 0 AND (sourceId LIKE 'bk-%' OR sourceId LIKE 'rd-%')")
+    abstract suspend fun pendingOtherServer(): Int
+
     @Update
     abstract suspend fun update(item: ItemEntity)
 

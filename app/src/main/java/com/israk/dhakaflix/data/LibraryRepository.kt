@@ -22,12 +22,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -114,8 +116,8 @@ class LibraryRepository(private val app: DhakaFlixApp) {
     private val net = Semaphore(if (app.lowEnd) 2 else 4)
     private val seasonCache = ConcurrentHashMap<String, Map<Int, TmdbEpisode>>()
 
-    val itemCount: Flow<Int> get() = db.items().countFlow().throttleLatest(1500).distinctUntilChanged()
-    val pendingMeta: Flow<Int> get() = db.items().pendingCount().throttleLatest(2000).distinctUntilChanged()
+    val itemCount: Flow<Int> get() = if (app.lowEnd) gentle { db.items().countFlow() } else db.items().countFlow().throttleLatest(1500).distinctUntilChanged()
+    val pendingMeta: Flow<Int> get() = if (app.lowEnd) gentle { db.items().pendingCount() } else db.items().pendingCount().throttleLatest(2000).distinctUntilChanged()
 
     // ------------------------------------------------------------------ sync
 
@@ -213,7 +215,9 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         db.items().deleteNotInSources(sources.map { it.id }.ifEmpty { listOf("__none__") })
         if (force) db.items().resetEmpty()
         if (manual) _otherNews.value = emptyList() // this refresh brings the other servers' new titles in
-        val cache = if (force) emptyMap() else db.dirs().all().associate { it.url to it.modified }
+        // folder dates are read per listing (crawl), not the whole cache at once: on a TV stick loading it all
+        // pulled tens of megabytes through the database and froze the screen
+        val useCache = !force
         val newItems = AtomicInteger(0)
         val folders = AtomicInteger(0)
         val failed = mutableListOf<String>()
@@ -222,7 +226,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
             // other servers update only when you refresh by hand (or the very first time, to fill the library)
             if (!manual && Defaults.isOtherServer(src.id) && db.items().countForSource(src.id) > 0) continue
             _sync.update { it.copy(currentSource = src.name) }
-            val srcCache = if (db.items().countForSource(src.id) == 0) emptyMap() else cache
+            val srcCache = useCache && db.items().countForSource(src.id) > 0
             try {
                 crawl(src, src.url, 0, srcCache, newItems, folders)
             } catch (e: CancellationException) {
@@ -259,7 +263,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
     }
 
     private suspend fun crawl(
-        src: Source, url: String, depth: Int, cache: Map<String, Long>,
+        src: Source, url: String, depth: Int, useCache: Boolean,
         newItems: AtomicInteger, folders: AtomicInteger,
     ): Unit = coroutineScope {
         val entries = net.withPermit { h5ai.list(url) }
@@ -292,11 +296,14 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         if (leaves.size > before) {
             _sync.update { it.copy(newItems = newItems.addAndGet(leaves.size - before)) }
         }
+        // the cached dates of just these sub-folders
+        val cache = if (!useCache || subdirs.isEmpty()) emptyMap()
+        else subdirs.map { it.url }.chunked(400).flatMap { db.dirs().some(it) }.associate { it.url to it.modified }
         subdirs.map { d ->
             async {
                 if (d.modified != 0L && cache[d.url] == d.modified) return@async
                 try {
-                    crawl(src, d.url, depth + 1, cache, newItems, folders)
+                    crawl(src, d.url, depth + 1, useCache, newItems, folders)
                     db.dirs().put(DirCacheEntity(d.url, d.modified))
                 } catch (e: CancellationException) {
                     throw e
@@ -508,8 +515,10 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         val sem = Semaphore(if (app.lowEnd) 3 else 8)
         // titles already matched (DhakaFlix + RongDhong, which arrives TMDB-tagged): other servers' copies of
         // the same film borrow that match instead of asking TMDB — most of BokaSoka is matched this way, fast
+        if (db.items().pendingNow() == 0) return
         val known = HashMap<String, String>()
-        db.items().matchedKeys().forEach { k ->
+        // (only needed — and only loaded — when other servers' titles are waiting)
+        if (db.items().pendingOtherServer() > 0) db.items().matchedKeys().forEach { k ->
             listOfNotNull(k.title, k.tmdbTitle).forEach { t ->
                 val y = k.year ?: k.releaseYear
                 val key = "${k.type}|${NameParser.norm(t)}|$y"
@@ -867,7 +876,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         latest.mapNotNull { p -> items[p.itemId]?.let { ContinueEntry(p, it) } }
     }.distinctUntilChanged()
 
-    fun featured(): Flow<List<ItemEntity>> = db.items().featured(8).throttleLatest(ROW_THROTTLE).distinctUntilChanged()
+    fun featured(): Flow<List<ItemEntity>> = gentle { db.items().featured(8) }
 
     /** Episodes of the season after [season] for a series, so playback can run across seasons. */
     suspend fun nextSeasonPlaylist(itemId: String, season: Int): List<PlayItem> = withContext(Dispatchers.IO) {
@@ -878,7 +887,32 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         }.getOrDefault(emptyList())
     }
 
-    fun rowFlow(key: String): Flow<List<ItemEntity>> = rawRowFlow(key).throttleLatest(ROW_THROTTLE).distinctUntilChanged()
+    fun rowFlow(key: String): Flow<List<ItemEntity>> {
+        // rows that read only the items table: on a TV stick, re-read at most every few seconds however busy
+        // the library update / TMDB matching is (each of their writes used to re-run every row's query)
+        val itemsOnly = key == RowKeys.LATEST || key == RowKeys.LATEST_MOVIES || key == RowKeys.LATEST_SERIES ||
+            key == RowKeys.TOP_RATED || key.startsWith("genre:") || key.startsWith("src:") || key.startsWith("cat:")
+        return if (itemsOnly) gentle { rawRowFlow(key) } else rawRowFlow(key).throttleLatest(ROW_THROTTLE).distinctUntilChanged()
+    }
+
+    /** Fires when the items table changes (once at the start too). */
+    private val itemsChanged: Flow<Unit> = kotlinx.coroutines.flow.callbackFlow {
+        val obs = object : androidx.room.InvalidationTracker.Observer("items") {
+            override fun onInvalidated(tables: Set<String>) { trySend(Unit) }
+        }
+        trySend(Unit)
+        db.invalidationTracker.addObserver(obs)
+        awaitClose { db.invalidationTracker.removeObserver(obs) }
+    }.conflate()
+
+    /**
+     * Low-RAM devices: [query] is run once when something changes, and at most every [GENTLE_MS]; between
+     * those, the changes just mark it as stale. Elsewhere it's the normal (throttled) live query.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun <T> gentle(query: () -> Flow<T>): Flow<T> =
+        if (!app.lowEnd) query().throttleLatest(ROW_THROTTLE).distinctUntilChanged()
+        else itemsChanged.throttleLatest(GENTLE_MS).mapLatest { query().first() }.distinctUntilChanged()
 
     private fun rawRowFlow(key: String): Flow<List<ItemEntity>> {
         val dao = db.items()
@@ -930,6 +964,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         private const val MAX_DEPTH = 4
         private const val ROW_LIMIT = 30
         private const val ROW_THROTTLE = 3000L
+        private const val GENTLE_MS = 8000L
         const val TEN_MINUTES = 10L * 60 * 1000
         const val THIRTY_MINUTES = 30L * 60 * 1000
 
