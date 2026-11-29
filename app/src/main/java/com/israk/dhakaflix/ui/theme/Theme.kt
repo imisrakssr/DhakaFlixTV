@@ -8,6 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -49,6 +50,10 @@ data class GlassLook(val blur: Dp, val tint: Float, val fill: Float, val rim: Fl
     }
 }
 val LocalGlass = staticCompositionLocalOf { GlassLook.Default }
+
+/** The same look for [Modifier.glass], kept as plain state so glass() stays a cheap, non-composed modifier
+ *  (TV never sets it: it keeps the default). */
+object GlassState { var look by androidx.compose.runtime.mutableStateOf(GlassLook.Default) }
 
 val Bg = Color(0xFF07080B)
 val Surface1 = Color(0xFF12141A)

@@ -183,6 +183,23 @@ fun HomeScreen(onOpen: (String) -> Unit) {
         return
     }
 
+    // Library has titles but nothing to show yet (still being matched with TMDB, or the first reads are
+    // still on their way): say so instead of a blank, dead page. Waits a moment so it doesn't flash.
+    var settled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(2500); settled = true }
+    if (visible.isEmpty() && featured.isEmpty()) {
+        val pending by remember { repo.pendingMeta }.collectAsState(initial = 0)
+        when {
+            count < 0 || !settled -> ScanningState("", "")
+            sync.running -> ScanningState(s.scanning, s.scanProgress.format(sync.scannedFolders, sync.newItems))
+            pending > 0 -> ScanningState(s.metadataPending.format(pending), "")
+            else -> CenterMessage(s.serverUnreachable) {
+                PillButton(s.retry, onClick = { repo.startSync(true) }, icon = Icons.Filled.Refresh, primary = true)
+            }
+        }
+        return
+    }
+
     var bannerIndex by remember { mutableIntStateOf(0) }
     // focus state lives in a holder that only the backdrop reads, so moving between
     // posters doesn't recompose the whole page (that caused the jitter)
@@ -483,6 +500,7 @@ private fun ScanningState(title: String, sub: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(color = LocalAccent.current, strokeWidth = 3.dp)
+            if (title.isEmpty()) return@Column
             Spacer(Modifier.height(22.dp))
             Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.SemiBold)
             if (sub.isNotEmpty()) {

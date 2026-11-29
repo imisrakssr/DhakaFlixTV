@@ -351,6 +351,7 @@ private fun MainScaffold(tab: Tab, currentTab: () -> Tab, onTab: (Tab) -> Unit, 
         val haze = remember { dev.chrisbanes.haze.HazeState() }
         val glassLevel by DhakaFlixApp.instance.settings.glassLevel.collectAsState()
         val glassLook = remember(glassLevel) { com.israk.dhakaflix.ui.theme.GlassLook.level(glassLevel) }
+        androidx.compose.runtime.SideEffect { com.israk.dhakaflix.ui.theme.GlassState.look = glassLook }
         CompositionLocalProvider(com.israk.dhakaflix.ui.theme.LocalGlass provides glassLook) {
         Box(Modifier.fillMaxSize().background(Bg)) {
             // page titles start below the status bar and the header (Home's banner ignores it and runs to the top)

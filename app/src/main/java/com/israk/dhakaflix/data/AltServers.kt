@@ -55,6 +55,28 @@ object AltServers {
     /** Episodes of a RongDhong season ("<root>api/tv-shows/<id>#season=<n>", from [seriesFallback]). */
     suspend fun rongDhongSeason(url: String): List<VideoFile> = withContext(Dispatchers.IO) { rongDhong.season(url) }
 
+    /**
+     * How quickly each copy starts answering right now (ms to the first byte), all checked at once, at most
+     * ~3 s in all. null = didn't answer (server down / file gone). Used to put the best server first.
+     */
+    suspend fun probe(urls: List<String>): Map<String, Long?> = withContext(Dispatchers.IO) {
+        val quick = DhakaFlixApp.instance.http.newBuilder()
+            .connectTimeout(2500, TimeUnit.MILLISECONDS).readTimeout(2500, TimeUnit.MILLISECONDS)
+            .callTimeout(3, TimeUnit.SECONDS).build()
+        kotlinx.coroutines.coroutineScope {
+            urls.distinct().map { u ->
+                async {
+                    u to runCatching {
+                        val t0 = System.nanoTime()
+                        quick.newCall(Request.Builder().url(u).header("Range", "bytes=0-0").build()).execute().use { r ->
+                            if (r.code in 200..299 || r.code == 416) (System.nanoTime() - t0) / 1_000_000 else null
+                        }
+                    }.getOrNull()
+                }
+            }.awaitAll().toMap()
+        }
+    }
+
     /** 1080p first, then 720p, then everything else. */
     fun qualityRank(text: String?): Int {
         val t = text?.lowercase() ?: return 2

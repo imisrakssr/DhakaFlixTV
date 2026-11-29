@@ -149,7 +149,11 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
             val alts = if (entity.isSeries) emptyList() else runCatching {
                 com.israk.dhakaflix.data.AltServers.find(entity, com.israk.dhakaflix.data.PlayItem(entity.id, entity.id, entity.displayTitle))
             }.getOrDefault(emptyList())
-            val best = alts.minByOrNull { com.israk.dhakaflix.data.AltServers.qualityRank(it.label) }
+            // the best server: one that answers, the fastest, then the better quality
+            val speed = if (alts.isEmpty()) emptyMap() else com.israk.dhakaflix.data.AltServers.probe(alts.map { it.url })
+            val best = alts.filter { speed[it.url] != null }.ifEmpty { alts }.minWithOrNull(
+                compareBy<com.israk.dhakaflix.data.AltServers.Alt>({ (speed[it.url] ?: Long.MAX_VALUE) / 400 }, { com.israk.dhakaflix.data.AltServers.qualityRank(it.label) })
+            )
             if (series != null) {
                 offline = true
                 series.second

@@ -46,6 +46,8 @@ import com.israk.dhakaflix.DhakaFlixApp
 import com.israk.dhakaflix.data.db.ItemEntity
 import com.israk.dhakaflix.data.tmdb.TmdbImages
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 
@@ -93,33 +95,47 @@ fun Screensaver() {
         val ctx = LocalContext.current
         var items by remember { mutableStateOf<List<ItemEntity>>(emptyList()) }
         LaunchedEffect(Unit) {
-            // keep trying until the library has something to show (it may still be filling)
+            // keep trying until the library has something to show (it may still be filling). Each read has a
+            // time limit, and if no title is matched yet, the home banner's titles are used instead.
             while (items.isEmpty()) {
-                items = runCatching { app.db.items().saverSlides(40) }.getOrDefault(emptyList())
-                    .let { l -> l.filter { it.backdropPath != null }.ifEmpty { l } }.shuffled()
-                if (items.isEmpty()) delay(30_000)
+                val matched = withTimeoutOrNull(6_000) { runCatching { app.db.items().saverSlides(40) }.getOrNull() }.orEmpty()
+                val list = matched.ifEmpty {
+                    withTimeoutOrNull(6_000) { runCatching { app.db.items().featured(40).first() }.getOrNull() }.orEmpty()
+                }.filter { slideUrl(it) != null }
+                items = list.filter { it.backdropPath != null }.ifEmpty { list }.shuffled()
+                if (items.isEmpty()) delay(20_000)
             }
         }
         var idx by remember { mutableIntStateOf(0) }
-        // logo, ratings and run time are fetched for the current slide and the next one, so they never pop in late
+        // logo, ratings and run time are fetched in the background for the current and the next slide; the
+        // slideshow never waits for them (each step has a time limit, a slow TMDB / MDBList just leaves them out)
         val info = remember { androidx.compose.runtime.mutableStateMapOf<String, SaverInfo>() }
-        suspend fun load(it: ItemEntity) {
-            if (info.containsKey(it.id)) return
-            runCatching { app.library.ensureDetails(it.id) }
-            val full = app.db.items().get(it.id) ?: it
-            val logo = runCatching { app.library.discovery.logoUrl(full) }.getOrNull()
-            if (logo != null) coil.Coil.imageLoader(ctx).execute(ImageRequest.Builder(ctx).data(logo).build())
-            coil.Coil.imageLoader(ctx).execute(ImageRequest.Builder(ctx).data(slideUrl(full)).build())
-            val ratings = full.tmdbId?.let { id ->
-                runCatching { app.library.mdblist.ratings(id, full.isSeries) }.getOrDefault(emptyList())
-            }.orEmpty().filter { r -> r.source == "imdb" || r.source == "tomatoes" }
-            info[it.id] = SaverInfo(full, logo, ratings)
+        val loading = remember { HashSet<String>() }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        fun load(it: ItemEntity) {
+            if (info.containsKey(it.id) || !loading.add(it.id)) return
+            scope.launch {
+                withTimeoutOrNull(10_000) { runCatching { app.library.ensureDetails(it.id) } }
+                val full = withTimeoutOrNull(3_000) { runCatching { app.db.items().get(it.id) }.getOrNull() } ?: it
+                val logo = withTimeoutOrNull(6_000) { runCatching { app.library.discovery.logoUrl(full) }.getOrNull() }
+                if (logo != null) withTimeoutOrNull(6_000) {
+                    runCatching { coil.Coil.imageLoader(ctx).execute(ImageRequest.Builder(ctx).data(logo).build()) }
+                }
+                val ratings = full.tmdbId?.let { id ->
+                    withTimeoutOrNull(6_000) { runCatching { app.library.mdblist.ratings(id, full.isSeries) }.getOrNull() }
+                }.orEmpty().filter { r -> r.source == "imdb" || r.source == "tomatoes" }
+                info[it.id] = SaverInfo(full, logo, ratings)
+            }
         }
         LaunchedEffect(items) {
             if (items.isEmpty()) return@LaunchedEffect
-            load(items[0])
             while (true) {
-                items.getOrNull((idx + 1) % items.size)?.let { load(it) }
+                items.getOrNull(idx)?.let { load(it) }
+                items.getOrNull((idx + 1) % items.size)?.let { next ->
+                    load(next)
+                    // warm the next picture so the change is smooth (no effect on the current one)
+                    scope.launch { withTimeoutOrNull(10_000) { runCatching { coil.Coil.imageLoader(ctx).execute(ImageRequest.Builder(ctx).data(slideUrl(next)).build()) } } }
+                }
                 delay(12_000)
                 idx = (idx + 1) % items.size
             }
@@ -197,7 +213,7 @@ private fun runTime(it: ItemEntity): String? {
 
 /** The wide backdrop, or the poster when a title has none. */
 private fun slideUrl(it: ItemEntity): String? =
-    if (it.backdropPath != null) TmdbImages.url(it.backdropPath, "w1280") else TmdbImages.url(it.posterPath, "w780")
+    TmdbImages.url(it.backdropPath, "w1280") ?: TmdbImages.url(it.posterPath, "w780") ?: it.localPoster
 
 /** The backdrop, a little larger than the screen, drifting steadily to the right until the next slide. */
 @Composable
@@ -207,6 +223,8 @@ private fun SlideRight(item: ItemEntity) {
     LaunchedEffect(item.id) { p.animateTo(1f, tween(14_500, easing = LinearEasing)) }
     AsyncImage(
         model = ImageRequest.Builder(ctx).data(slideUrl(item)).build(),
+        // the poster (or the server's own picture) if the wide backdrop can't be loaded
+        error = coil.compose.rememberAsyncImagePainter(TmdbImages.url(item.posterPath, "w780") ?: item.localPoster),
         contentDescription = null, contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize().graphicsLayer {
             scaleX = 1.14f; scaleY = 1.14f

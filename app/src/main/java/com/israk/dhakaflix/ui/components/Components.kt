@@ -62,7 +62,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.layout.onSizeChanged
@@ -531,12 +530,12 @@ fun PivotScroll(enabled: Boolean, pivot: Dp, content: @Composable () -> Unit) {
  * the middle stays clear, a faint reflection comes back at the bottom; the rim is bright on top, catches a
  * little light underneath too. Only gradients — cheap enough for the TV stick.
  */
-fun Modifier.glass(shape: Shape = RoundedCornerShape(18.dp), tint: Float = 0.10f): Modifier = composed {
+fun Modifier.glass(shape: Shape = RoundedCornerShape(18.dp), tint: Float = 0.10f): Modifier {
     // phone: Settings → Glass look decides how clear it is (crystal = barely any fill, brighter edges)
-    val g = com.israk.dhakaflix.ui.theme.LocalGlass.current
+    val g = com.israk.dhakaflix.ui.theme.GlassState.look
     val f = tint * g.fill
     val r = g.rim
-    this
+    return this
         .clip(shape)
         .background(
             Brush.verticalGradient(

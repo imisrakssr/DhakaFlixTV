@@ -15,6 +15,7 @@ import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.RoomDatabase.JournalMode
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.migration.Migration
@@ -25,7 +26,7 @@ import kotlinx.coroutines.flow.Flow
 /** One movie or series folder on the server. */
 @Entity(
     tableName = "items",
-    indices = [Index("groupKey"), Index("uploadedAt"), Index("parentUrl"), Index("type"), Index("isPrimary"), Index("isPrimary", "type", "uploadedAt")],
+    indices = [Index("groupKey"), Index("uploadedAt"), Index("parentUrl"), Index("type"), Index("isPrimary"), Index("isPrimary", "type", "uploadedAt"), Index("tmdbId"), Index("metaState")],
 )
 data class ItemEntity(
     @PrimaryKey val id: String,          // absolute folder URL
@@ -102,6 +103,17 @@ data class ProgressEntity(
 ) {
     @get:Ignore val fraction: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 }
+
+private const val PICK_ORDER =
+    "ORDER BY CASE WHEN LOWER(j.quality) = '1080p' THEN 0 WHEN LOWER(j.quality) = '720p' THEN 1 ELSE 2 END, " +
+        "(j.sourceId LIKE 'bk-%' OR j.sourceId LIKE 'rd-%'), j.uploadedAt DESC LIMIT 1"
+private const val PICK_STRICT =
+    "(CASE WHEN id = (SELECT j.id FROM items j WHERE j.groupKey = items.groupKey " +
+        "AND j.metaState IN (1, 3) AND j.tmdbId IS NOT NULL AND j.posterPath IS NOT NULL " + PICK_ORDER + ") THEN 1 ELSE 0 END)"
+private const val PICK_LOOSE =
+    "(CASE WHEN id = (SELECT j.id FROM items j WHERE j.groupKey = items.groupKey " +
+        "AND j.metaState NOT IN (4, 5) AND NOT ((j.sourceId LIKE 'bk-%' OR j.sourceId LIKE 'rd-%') AND j.metaState NOT IN (1, 3)) " +
+        PICK_ORDER + ") THEN 1 ELSE 0 END)"
 
 @Dao
 abstract class ItemDao {
@@ -218,14 +230,22 @@ abstract class ItemDao {
      * One card per title, played from its best copy: 1080p first, then 720p, then the rest; DhakaFlix before
      * other servers, then newest. Only titles matched to TMDB with a poster are shown (on every server):
      * no poster or details means junk, an empty folder, or not looked up yet — those stay hidden.
+     * Only rows whose flag actually changes are written, so the screens aren't all re-queried each time.
      */
-    @Query(
-        "UPDATE items SET isPrimary = CASE WHEN id = (SELECT j.id FROM items j WHERE j.groupKey = items.groupKey " +
-            "AND j.metaState IN (1, 3) AND j.tmdbId IS NOT NULL AND j.posterPath IS NOT NULL " +
-            "ORDER BY CASE WHEN LOWER(j.quality) = '1080p' THEN 0 WHEN LOWER(j.quality) = '720p' THEN 1 ELSE 2 END, " +
-            "(j.sourceId LIKE 'bk-%' OR j.sourceId LIKE 'rd-%'), j.uploadedAt DESC LIMIT 1) THEN 1 ELSE 0 END"
-    )
-    abstract suspend fun recomputePrimary()
+    @Query("UPDATE items SET isPrimary = $PICK_STRICT WHERE isPrimary != $PICK_STRICT")
+    abstract suspend fun recomputePrimaryStrict()
+
+    /** Same, for when TMDB matching isn't working at all on this device (no key / TMDB unreachable):
+     *  then DhakaFlix's own titles show as they are, so the library is never empty. */
+    @Query("UPDATE items SET isPrimary = $PICK_LOOSE WHERE isPrimary != $PICK_LOOSE")
+    abstract suspend fun recomputePrimaryLoose()
+
+    @Query("SELECT COUNT(*) FROM items WHERE metaState IN (1, 3) AND posterPath IS NOT NULL")
+    abstract suspend fun matchedWithPoster(): Int
+
+    open suspend fun recomputePrimary() {
+        if (matchedWithPoster() > 0) recomputePrimaryStrict() else recomputePrimaryLoose()
+    }
 
     @Query("SELECT * FROM items WHERE groupKey = :groupKey ORDER BY uploadedAt DESC")
     abstract fun versions(groupKey: String): Flow<List<ItemEntity>>
@@ -391,7 +411,7 @@ interface ProgressDao {
 
 @Database(
     entities = [ItemEntity::class, DirCacheEntity::class, UserStateEntity::class, ProgressEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -403,8 +423,19 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun create(ctx: Context): AppDatabase =
             Room.databaseBuilder(ctx, AppDatabase::class.java, "dhakaflix.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                // Room drops to TRUNCATE journaling on low-RAM devices (the 1 GB Mi TV Stick), where one long
+                // write (library update, TMDB matching) blocks every read and the home page hangs on loading.
+                // WAL lets the screens keep reading while the background work writes.
+                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                 .build()
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_items_tmdbId` ON `items` (`tmdbId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_items_metaState` ON `items` (`metaState`)")
+            }
+        }
 
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {

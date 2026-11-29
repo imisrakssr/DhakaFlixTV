@@ -150,6 +150,10 @@ fun SettingsScreen() {
 
     if (isTv) {
         var section by rememberSaveable { mutableStateOf(Section.LIBRARY) }
+        // Fast D-pad runs through the list only move the highlight; the right pane is built once the
+        // highlight rests for a moment (building every card on each step is what made it stutter).
+        var hover by remember { mutableStateOf(section) }
+        androidx.compose.runtime.LaunchedEffect(hover) { if (hover != section) { delay(170); section = hover } }
         // While focus is inside the right pane the section list can't be reached by up/down,
         // so reaching the end of a section never jumps to another one. LEFT goes back to the list.
         var inPane by remember { mutableStateOf(false) }
@@ -173,18 +177,25 @@ fun SettingsScreen() {
                 Spacer(Modifier.height(14.dp))
                 Section.entries.forEachIndexed { i, sec ->
                     SectionItem(
-                        sec, selected = sec == section, selectOnFocus = true,
+                        sec, selected = sec == hover, selectOnFocus = true,
                         modifier = (if (i == 0) Modifier.entryFocus() else Modifier)
                             .focusRequester(sectionFrs.getValue(sec))
-                            .focusProperties { canFocus = !inPane },
-                    ) { section = sec }
+                            .focusProperties { canFocus = !inPane }
+                            // RIGHT into the pane: show the highlighted section right away
+                            .onPreviewKeyEvent { e ->
+                                if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && section != hover) section = hover
+                                false
+                            },
+                        onFocus = { hover = sec },
+                    ) { hover = sec; section = sec }
                     Spacer(Modifier.height(6.dp))
                 }
             }
             Spacer(Modifier.width(28.dp))
             AnimatedContent(
                 targetState = section,
-                transitionSpec = { (fadeIn(tween(260)) + slideInHorizontally(tween(300)) { it / 16 }) togetherWith fadeOut(tween(150)) },
+                // a quick fade only: sliding two full panes at once dropped frames on the TV stick
+                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) },
                 modifier = Modifier.weight(1f).fillMaxHeight()
                     .onFocusChanged { inPane = it.hasFocus }
                     .onPreviewKeyEvent { e ->
@@ -235,19 +246,23 @@ fun SettingsScreen() {
 }
 
 @Composable
-private fun SectionItem(sec: Section, selected: Boolean, selectOnFocus: Boolean, modifier: Modifier = Modifier, onSelect: () -> Unit) {
+private fun SectionItem(
+    sec: Section, selected: Boolean, selectOnFocus: Boolean, modifier: Modifier = Modifier,
+    onFocus: (() -> Unit)? = null, onSelect: () -> Unit,
+) {
     val s = LocalStrings.current
     val accent = LocalAccent.current
     var focused by remember { mutableStateOf(false) }
     val bg by animateColorAsState(
-        when { focused -> Color.White; selected -> accent.copy(alpha = .28f); else -> Color.White.copy(alpha = .05f) }, label = "sec",
+        when { focused -> Color.White; selected -> accent.copy(alpha = .28f); else -> Color.White.copy(alpha = .05f) },
+        tween(90), label = "sec",
     )
     val fg = if (focused) Color.Black else Color.White
     Row(
         modifier.fillMaxWidth()
             .onFocusChanged {
                 focused = it.isFocused
-                if (it.isFocused && selectOnFocus && !selected) onSelect()
+                if (it.isFocused && selectOnFocus && !selected) (onFocus ?: onSelect)()
             }
             .clip(RoundedCornerShape(14.dp))
             .background(bg)

@@ -764,8 +764,17 @@ private fun ServerPrompt(c: PlayerController) {
             Spacer(Modifier.height(6.dp))
             Text(if (dhk) "কোন সার্ভার থেইকা চালামু?" else "Play from which server?", color = TextDim, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(18.dp))
-            val choices = remember(c.altCopies, c.meta) { c.serverChoices() }
-            OptionList(choices.mapIndexed { i, a -> Opt("$i", a?.let { "${it.server}  ·  ${it.label}" } ?: c.originLabel, false) }) { id ->
+            val choices = remember(c.altCopies, c.meta, c.serverSpeed) { c.serverChoices() }
+            // the best server is first and has the focus; ones that didn't answer are marked
+            OptionList(choices.mapIndexed { i, a ->
+                val name = a?.let { "${it.server}  ·  ${it.label}" } ?: c.originLabel
+                val tag = when {
+                    !c.answers(a) -> if (dhk) "  ·  সাড়া দিতাছে না" else "  ·  not responding"
+                    i == 0 && c.serverSpeed.isNotEmpty() -> if (dhk) "  ·  ★ সেরা" else "  ·  ★ Best"
+                    else -> ""
+                }
+                Opt("$i", name + tag, false)
+            }) { id ->
                 id?.toIntOrNull()?.let { c.pickServer(choices.getOrNull(it)) }
             }
         }

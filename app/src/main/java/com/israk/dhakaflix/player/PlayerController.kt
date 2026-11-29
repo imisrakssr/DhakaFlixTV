@@ -103,8 +103,21 @@ class PlayerController(
             val m = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.db.items().get(p.itemId) }
             runCatching { com.israk.dhakaflix.data.AltServers.find(m, p) }.getOrDefault(emptyList())
         } ?: emptyList()
-        if (current.url == p.url) { altCopies = found; altSearching = false }
+        // how fast each copy answers right now: the best server goes first (not just the 1080p one)
+        val speeds = if (found.isEmpty()) emptyMap()
+        else com.israk.dhakaflix.data.AltServers.probe(listOf(p.url) + found.map { it.url })
+        if (current.url == p.url) { serverSpeed = speeds; altCopies = found; altSearching = false }
         return found
+    }
+
+    /** ms to first byte per copy URL from the last check (null = didn't answer). */
+    var serverSpeed by mutableStateOf<Map<String, Long?>>(emptyMap())
+        private set
+
+    /** Whether a copy answered the last check (unknown counts as yes). */
+    fun answers(alt: com.israk.dhakaflix.data.AltServers.Alt?): Boolean {
+        val u = alt?.url ?: current.url
+        return !serverSpeed.containsKey(u) || serverSpeed[u] != null
     }
 
     /** Switch to another server's copy (null = back to DhakaFlix), carrying on from the same spot. */
@@ -269,11 +282,18 @@ class PlayerController(
             return listOfNotNull(server, q).joinToString("  ·  ")
         }
 
-    /** The choices, best quality first (1080p, then 720p, then the rest); null = the original copy. */
+    /**
+     * The choices, best server first: the ones answering now, the fastest first (speeds within ~0.4 s count
+     * as the same, then the better quality wins); servers that didn't answer go last. null = the original copy.
+     */
     fun serverChoices(): List<com.israk.dhakaflix.data.AltServers.Alt?> =
-        (listOf<com.israk.dhakaflix.data.AltServers.Alt?>(null) + altCopies).sortedBy { a ->
-            com.israk.dhakaflix.data.AltServers.qualityRank(a?.label ?: originLabel)
-        }
+        (listOf<com.israk.dhakaflix.data.AltServers.Alt?>(null) + altCopies).sortedWith(
+            compareBy<com.israk.dhakaflix.data.AltServers.Alt?>(
+                { a -> if (answers(a)) 0 else 1 },
+                { a -> serverSpeed[a?.url ?: current.url]?.let { it / 400 } ?: Long.MAX_VALUE },
+                { a -> com.israk.dhakaflix.data.AltServers.qualityRank(a?.label ?: originLabel) },
+            )
+        )
 
     /** "Choose a server" screen before playback starts. */
     var serverAsk by mutableStateOf(false)
@@ -814,7 +834,7 @@ class PlayerController(
             } else if (altPlaying == null && altCopies.isNotEmpty()) {
                 // the DhakaFlix file won't play: carry on from another server instead of stopping
                 triedFallback = false
-                selectServer(altCopies.first())
+                selectServer(serverChoices().firstOrNull { it != null && answers(it) } ?: altCopies.first())
             } else {
                 error = message
                 controlsVisible = false
