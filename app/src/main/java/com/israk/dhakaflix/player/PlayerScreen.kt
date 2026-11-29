@@ -124,6 +124,7 @@ fun PlayerScreen(c: PlayerController) {
         }
     }
     LaunchedEffect(c.toast) { if (c.toast != null) { delay(2500); c.toast = null } }
+    val tvUi = LocalIsTv.current
 
     Box(
         Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
@@ -150,7 +151,8 @@ fun PlayerScreen(c: PlayerController) {
 
         Controls(c, visible = c.controlsVisible && !c.pauseInfo && c.resumeAsk == null && c.error == null && !c.exitAsk && c.panel == null && !c.serverAsk)
 
-        AnimatedVisibility(c.pauseInfo, enter = fadeIn(androidx.compose.animation.core.tween(600)), exit = fadeOut(androidx.compose.animation.core.tween(250))) {
+        // (a full-screen shade: kept short so the fade is over quickly)
+        AnimatedVisibility(c.pauseInfo, enter = fadeIn(tween(if (tvUi) 220 else 600)), exit = fadeOut(tween(if (tvUi) 120 else 250))) {
             PauseInfo(c)
         }
 
@@ -194,8 +196,8 @@ fun PlayerScreen(c: PlayerController) {
 
         AnimatedVisibility(
             visible = c.panel != null,
-            enter = slideInHorizontally { it } + fadeIn(),
-            exit = slideOutHorizontally { it } + fadeOut(),
+            enter = if (tvUi) fadeIn(tween(OVERLAY_IN)) + slideInHorizontally(tween(OVERLAY_IN)) { it / 8 } else slideInHorizontally { it } + fadeIn(),
+            exit = if (tvUi) fadeOut(tween(OVERLAY_OUT)) else slideOutHorizontally { it } + fadeOut(),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) { SidePanel(c) }
 
@@ -314,6 +316,10 @@ private fun SubtitleOverlay(text: String, raised: Boolean, scale: Float, color: 
     }
 }
 
+/** TV overlay fade times (short: the video keeps every frame while they run). */
+private const val OVERLAY_IN = 140
+private const val OVERLAY_OUT = 110
+
 /**
  * Seeking from the remote with the overlay closed: only a slim bar at the bottom — the target time, the
  * total, and how far you've moved (+2:30) — gone a moment after you let go.
@@ -382,9 +388,12 @@ private fun Controls(c: PlayerController, visible: Boolean) {
         }
     ) {
         // ---- top: title slides down from the top edge with its own short shade
+        // TV: a short fade only. Sliding the shaded bars re-drew a big translucent area over the video on
+        // every animation frame, which on the TV stick's GPU stole time from the video and made it stutter.
         AnimatedVisibility(
             visible = visible, modifier = Modifier.align(Alignment.TopCenter),
-            enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut(),
+            enter = if (isTv) fadeIn(tween(OVERLAY_IN)) else slideInVertically { -it } + fadeIn(),
+            exit = if (isTv) fadeOut(tween(OVERLAY_OUT)) else slideOutVertically { -it } + fadeOut(),
         ) {
         Box(
             Modifier.fillMaxWidth()
@@ -425,7 +434,8 @@ private fun Controls(c: PlayerController, visible: Boolean) {
         // ---- bottom: transport slides up from the bottom edge with its own shade
         AnimatedVisibility(
             visible = visible, modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut(),
+            enter = if (isTv) fadeIn(tween(OVERLAY_IN)) else slideInVertically { it } + fadeIn(),
+            exit = if (isTv) fadeOut(tween(OVERLAY_OUT)) else slideOutVertically { it } + fadeOut(),
         ) {
         // (re)focus play/pause whenever the bottom bar appears or a side panel closes
         LaunchedEffect(c.panel) { if (c.panel == null) { delay(60); runCatching { playFr.requestFocus() } } }

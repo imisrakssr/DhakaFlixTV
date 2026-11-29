@@ -472,7 +472,14 @@ class PlayerController(
         isPlaying = e.isPlaying
         buffering = e.isBuffering
         // fill the seek-preview strip slowly while the film plays smoothly
-        thumbs.prefetch(playingUrl, duration, isPlaying && !buffering && seekJob?.isActive != true && !scrubbing)
+        // Filling the thumbnail strip decodes frames from a second copy of the stream. On a TV stick that
+        // competes with the video decoder and makes playback stutter, so there it's done only while paused
+        // (during playback a thumbnail is still fetched for the spot you seek to).
+        thumbs.prefetch(
+            playingUrl, duration,
+            if (com.israk.dhakaflix.DhakaFlixApp.instance.lowEnd) !isPlaying && !buffering && !scrubbing
+            else isPlaying && !buffering && seekJob?.isActive != true && !scrubbing,
+        )
         if (ownSubUrl != null) subtitleText = SubtitleParser.at(cues, position, subDelay)
         // auto skip: only while actually playing (not while the user is scrubbing) and once per episode
         if (settings.autoSkipIntro.value && isPlaying && seekJob?.isActive != true && showSkipIntro &&
