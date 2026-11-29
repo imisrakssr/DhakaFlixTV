@@ -173,6 +173,8 @@ class LibraryRepository(private val app: DhakaFlixApp) {
             val stale = System.currentTimeMillis() - settings.lastSync.value > maxAgeMs
             db.items().unhideOldIndex()
             db.items().dropRongDhongStandInPosters()
+            // titles of libraries taken out of the app (BokaSoka Bangla Dubbed)
+            if (!primaryPicked) db.items().deleteSources(Defaults.REMOVED_SOURCES.toList())
             // once per launch: re-pick the cards so titles without TMDB poster/details drop out of the library
             if (!primaryPicked) { primaryPicked = true; db.items().recomputePrimary() }
             // also when another server's library (RongDhong / BokaSoka) has never been filled

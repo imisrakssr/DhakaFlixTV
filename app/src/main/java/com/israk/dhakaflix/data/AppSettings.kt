@@ -215,7 +215,8 @@ class AppSettings(ctx: Context) {
             if (merged.none { it.id.startsWith(prefix) }) merged = merged + extra
         }
         if (merged !== saved) prefs.edit().putString("sources", json.encodeToString(sourceSer, merged)).apply()
-        return merged.filterNot { it.id == "rd-1" } // RongDhong 3D: never used
+        // RongDhong 3D: never used · BokaSoka Bangla Dubbed: removed
+        return merged.filterNot { it.id in Defaults.REMOVED_SOURCES }
     }
 
     private val rowSer = ListSerializer(HomeRow.serializer())

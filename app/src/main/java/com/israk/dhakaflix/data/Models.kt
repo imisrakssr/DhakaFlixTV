@@ -58,13 +58,15 @@ object Defaults {
     /** BokaSoka (http://198.20.20.20/): an h5ai server like DhakaFlix, crawled the same way. */
     const val BK_ROOT = "http://198.20.20.20/"
     private const val BK = "${BK_ROOT}NAS1/"
+    /** Libraries taken out of the app: dropped from saved settings and their titles deleted. */
+    val REMOVED_SOURCES = setOf("rd-1", "bk-bndub")
+
     val bokaSoka: List<Source> = listOf(
         Source("bk-eng", "BokaSoka · English Movies", "${BK}Movies_Collection/Hollywood_Movies/", MediaType.MOVIE),
         Source("bk-hindi", "BokaSoka · Hindi Movies", "${BK}Bollywood_South_Indian_Movies/Bollywood_Movies/", MediaType.MOVIE),
         Source("bk-south", "BokaSoka · South Indian Movies", "${BK}Bollywood_South_Indian_Movies/South_Indian_Movies/Telegu_Tamil/", MediaType.MOVIE),
         Source("bk-malayalam", "BokaSoka · Malayalam Movies", "${BK}Bollywood_South_Indian_Movies/South_Indian_Movies/Malayalam_Movies/", MediaType.MOVIE),
         Source("bk-kolkata", "BokaSoka · Indian Bangla Movies", "${BK}Movies_Collection/Bangla_Collection/Indian_Bangla_Movies/", MediaType.MOVIE),
-        Source("bk-bndub", "BokaSoka · Bangla Dubbed", "${BK}Movies_Collection/Bangla_Collection/Bangla_Dubbed/", MediaType.MOVIE),
         Source("bk-foreign", "BokaSoka · Other Country Movies", "${BK}Movies_Collection/Others_Language_Movies/", MediaType.MOVIE),
         Source("bk-anim", "BokaSoka · Animation Movies", "${BK}Movies_Collection/Animation_Movies/", MediaType.MOVIE),
         Source("bk-imdb", "BokaSoka · IMDb Top-250", "${BK}Movies_Collection/IMDb_Top-250%20Movies/", MediaType.MOVIE, enabled = false),
@@ -152,7 +154,7 @@ object Categories {
         Category("bollywood", "Bollywood", "বলিউড", MediaType.MOVIE, setOf("hindi", "rd-6", "bk-hindi")),
         Category("south", "South Indian", "সাউথ ইন্ডিয়ান", MediaType.MOVIE, setOf("south", "rd-10", "bk-south", "bk-malayalam")),
         Category("dubbed", "Hindi Dubbed", "হিন্দি ডাবড", MediaType.MOVIE, setOf("southdub", "rd-11")),
-        Category("bangla", "Bangla", "বাংলা", MediaType.MOVIE, setOf("kolkata", "rd-8", "bk-kolkata", "bk-bndub")),
+        Category("bangla", "Bangla", "বাংলা", MediaType.MOVIE, setOf("kolkata", "rd-8", "bk-kolkata")),
         Category("world", "World Cinema", "দুনিয়ার সিনেমা", MediaType.MOVIE, setOf("foreign", "rd-5", "bk-foreign")),
         Category("animation", "Animation", "অ্যানিমেশন", MediaType.MOVIE, setOf("anim", "anim1080", "rd-2", "bk-anim")),
         // series: by language (DhakaFlix's "TV & WEB Series" mixes every language in one folder)

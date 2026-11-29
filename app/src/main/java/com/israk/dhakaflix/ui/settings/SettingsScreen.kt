@@ -77,6 +77,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.rememberCoroutineScope
@@ -159,6 +160,9 @@ fun SettingsScreen() {
         var inPane by remember { mutableStateOf(false) }
         val leaving = remember { booleanArrayOf(false) }
         val sectionFrs = remember { Section.entries.associateWith { FocusRequester() } }
+        val paneFr = remember { FocusRequester() }
+        // bumped when the pane is entered from the list: its list goes back to the top first
+        var toTop by remember { androidx.compose.runtime.mutableIntStateOf(0) }
         val fm = LocalFocusManager.current
         val scope = rememberCoroutineScope()
         // also lock the top/left nav while inside the pane: UP at the top goes nowhere
@@ -181,10 +185,26 @@ fun SettingsScreen() {
                         modifier = (if (i == 0) Modifier.entryFocus() else Modifier)
                             .focusRequester(sectionFrs.getValue(sec))
                             .focusProperties { canFocus = !inPane }
-                            // RIGHT into the pane: show the highlighted section right away
+                            // RIGHT or OK: open this section and put the focus on its first (top) setting,
+                            // not on whatever happens to sit beside the entry
                             .onPreviewKeyEvent { e ->
-                                if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && section != hover) section = hover
-                                false
+                                val go = e.key == Key.DirectionRight || e.key == Key.DirectionCenter ||
+                                    e.key == Key.Enter || e.key == Key.NumPadEnter
+                                if (!go) return@onPreviewKeyEvent false
+                                if (e.type == KeyEventType.KeyDown) {
+                                    hover = sec
+                                    val changed = section != sec
+                                    section = sec
+                                    toTop++
+                                    scope.launch {
+                                        // a new section's list is built on the next frames
+                                        repeat(if (changed) 8 else 2) {
+                                            delay(40)
+                                            if (runCatching { paneFr.requestFocus() }.getOrDefault(false)) return@launch
+                                        }
+                                    }
+                                }
+                                true
                             },
                         onFocus = { hover = sec },
                     ) { hover = sec; section = sec }
@@ -197,6 +217,9 @@ fun SettingsScreen() {
                 // a quick fade only: sliding two full panes at once dropped frames on the TV stick
                 transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) },
                 modifier = Modifier.weight(1f).fillMaxHeight()
+                    .focusRequester(paneFr)
+                    // a focus group: asking it for focus lands on its first (top-left) setting
+                    .focusGroup()
                     .onFocusChanged { inPane = it.hasFocus }
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionLeft) return@onPreviewKeyEvent false
@@ -215,7 +238,7 @@ fun SettingsScreen() {
                         true
                     },
                 label = "settingsPane",
-            ) { sec -> SectionContent(sec) }
+            ) { sec -> SectionContent(sec, toTop) }
         }
     } else {
         var section by rememberSaveable { mutableStateOf<Section?>(null) }
@@ -278,8 +301,9 @@ private fun SectionItem(
 }
 
 @Composable
-private fun SectionContent(sec: Section) {
+private fun SectionContent(sec: Section, toTop: Int = 0) {
     val state = rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(toTop) { if (toTop > 0 && state.firstVisibleItemIndex + state.firstVisibleItemScrollOffset > 0) state.scrollToItem(0) }
     com.israk.dhakaflix.ui.OnTabReselect { state.animateScrollToItem(0) }
     val tv = LocalIsTv.current
     LazyColumn(
@@ -1189,25 +1213,22 @@ private fun UpdateCard() {
         Text(t("Installed: v${BuildConfig.VERSION_NAME}", "এখন আছে: v${BuildConfig.VERSION_NAME}"), color = TextDim, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(12.dp))
         val U = com.israk.dhakaflix.data.Updater
+        val S = com.israk.dhakaflix.data.Updater.State
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val tv = LocalIsTv.current
+        var showNotes by remember { mutableStateOf(false) }
+        // what the update is doing — the buttons below never change place, so the D-pad focus stays on the
+        // button you pressed (it used to vanish with the old row and jump up to the top menu)
         when (val x = st) {
-            is com.israk.dhakaflix.data.Updater.State.Available -> {
+            is S.Available -> ReleaseInfo(x.release, dhk)
+            is S.Downloading -> {
                 ReleaseInfo(x.release, dhk)
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton(t("Download & install", "নামা আর ইনস্টল কর"), primary = true, icon = Icons.Filled.Refresh, onClick = { U.downloadAndInstall(x.release) })
-                }
-            }
-            is com.israk.dhakaflix.data.Updater.State.Downloading -> {
-                ReleaseInfo(x.release, dhk)
-                Text(t("Downloading… ${(x.progress * 100).toInt()}%", "নামতাছে… ${com.israk.dhakaflix.ui.components.Bangla.digits((x.progress * 100).toInt().toString())}%"),
-                    color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(8.dp))
                 androidx.compose.material3.LinearProgressIndicator(progress = { x.progress }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                     color = MaterialTheme.colorScheme.primary, trackColor = Color.White.copy(alpha = .12f))
+                Spacer(Modifier.height(12.dp))
             }
-            is com.israk.dhakaflix.data.Updater.State.NeedsPermission -> {
+            is S.NeedsPermission -> {
                 ReleaseInfo(x.release, dhk)
-                val ctx = androidx.compose.ui.platform.LocalContext.current
-                val tv = LocalIsTv.current
                 Text(
                     t("Android needs your OK before DhakaFlix can install updates. Turn on \"Unknown sources\" for DhakaFlix TV, come back and press Download & install again.",
                         "আপডেট ইনস্টল করার লাইগা Android-এর অনুমতি লাগব। DhakaFlix TV-র লাইগা \"Unknown sources\" চালু কইরা আইসা আবার নামা আর ইনস্টল কর চাপ।"),
@@ -1222,48 +1243,53 @@ private fun UpdateCard() {
                     color = TextDim, style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(10.dp))
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton(t("Open settings", "সেটিংস খোল"), primary = true, onClick = { U.openInstallPermission(ctx) })
-                    PillButton(t("Download & install", "নামা আর ইনস্টল কর"), icon = Icons.Filled.Refresh, onClick = { U.downloadAndInstall(x.release) })
-                }
             }
-            is com.israk.dhakaflix.data.Updater.State.Installing -> {
+            is S.Installing -> {
                 ReleaseInfo(x.release, dhk)
                 Text(t("Installing… confirm on the screen that opens.", "ইনস্টল হইতাছে… যেই স্ক্রিন আসব ওইখানে হ্যাঁ দে।"), color = Color(0xFF93C5FD), style = MaterialTheme.typography.bodyMedium)
-            }
-            else -> {
-                when (x) {
-                    com.israk.dhakaflix.data.Updater.State.Checking -> Text(t("Checking…", "দেখতাছি…"), color = TextDim, style = MaterialTheme.typography.bodyMedium)
-                    com.israk.dhakaflix.data.Updater.State.UpToDate -> StatusLine(Color(0xFF34D399), t("You're on the latest version", "সবচেয়ে নতুনটাই চলতাছে"))
-                    is com.israk.dhakaflix.data.Updater.State.Failed -> Text("⚠ ${x.message}", color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodySmall)
-                    else -> Unit
-                }
                 Spacer(Modifier.height(10.dp))
-                var showNotes by remember { mutableStateOf(false) }
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton(t("Check now", "এখনই দেখ"), primary = true, icon = Icons.Filled.Refresh, onClick = { U.check() })
-                    PillButton(t("Release notes", "কী কী নতুন"), selected = showNotes, onClick = {
-                        showNotes = !showNotes
-                        if (showNotes) U.loadInstalledNotes()
-                    })
-                    (x as? com.israk.dhakaflix.data.Updater.State.Failed)?.release?.let { r ->
-                        PillButton(t("Try again", "আবার চেষ্টা কর"), onClick = { U.downloadAndInstall(r) })
-                    }
-                }
-                if (showNotes) {
-                    val notes by U.installedNotes.collectAsState()
-                    val loading by U.notesLoading.collectAsState()
-                    Spacer(Modifier.height(12.dp))
-                    Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .05f))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                    ) {
-                        Text(t("What's new in v${BuildConfig.VERSION_NAME}", "v${BuildConfig.VERSION_NAME} এ কী কী নতুন"),
-                            color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(4.dp))
-                        Text(if (loading) t("Loading…", "আনতাছি…") else notes.orEmpty(), color = TextDim, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+            }
+            S.Checking -> { Text(t("Checking…", "দেখতাছি…"), color = TextDim, style = MaterialTheme.typography.bodyMedium); Spacer(Modifier.height(10.dp)) }
+            S.UpToDate -> { StatusLine(Color(0xFF34D399), t("You're on the latest version", "সবচেয়ে নতুনটাই চলতাছে")); Spacer(Modifier.height(10.dp)) }
+            is S.Failed -> { Text("⚠ ${x.message}", color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodySmall); Spacer(Modifier.height(10.dp)) }
+            else -> Unit
+        }
+        val x = st
+        val pct = (x as? S.Downloading)?.let { (it.progress * 100).toInt() } ?: 0
+        // main button: one slot whose text and action follow the state
+        val (mainText, mainAction): Pair<String, () -> Unit> = when (x) {
+            is S.Available -> t("Download & install", "নামা আর ইনস্টল কর") to { U.downloadAndInstall(x.release) }
+            is S.Downloading -> t("Downloading… $pct%", "নামতাছে… ${com.israk.dhakaflix.ui.components.Bangla.digits(pct.toString())}%") to {}
+            is S.Installing -> t("Installing…", "ইনস্টল হইতাছে…") to {}
+            is S.NeedsPermission -> t("Open settings", "সেটিংস খোল") to { U.openInstallPermission(ctx); Unit }
+            S.Checking -> t("Checking…", "দেখতাছি…") to {}
+            else -> t("Check now", "এখনই দেখ") to { U.check() }
+        }
+        val retry = (x as? S.NeedsPermission)?.release ?: (x as? S.Failed)?.release
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(mainText, primary = true, icon = Icons.Filled.Refresh, onClick = mainAction)
+            PillButton(t("Release notes", "কী কী নতুন"), selected = showNotes, onClick = {
+                showNotes = !showNotes
+                if (showNotes) U.loadInstalledNotes()
+            })
+            // shown last, so adding / removing it never moves the buttons before it
+            if (retry != null) PillButton(
+                if (x is S.NeedsPermission) t("Download & install", "নামা আর ইনস্টল কর") else t("Try again", "আবার চেষ্টা কর"),
+                onClick = { U.downloadAndInstall(retry) },
+            )
+        }
+        if (showNotes) {
+            val notes by U.installedNotes.collectAsState()
+            val loading by U.notesLoading.collectAsState()
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .05f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(t("What's new in v${BuildConfig.VERSION_NAME}", "v${BuildConfig.VERSION_NAME} এ কী কী নতুন"),
+                    color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(if (loading) t("Loading…", "আনতাছি…") else notes.orEmpty(), color = TextDim, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

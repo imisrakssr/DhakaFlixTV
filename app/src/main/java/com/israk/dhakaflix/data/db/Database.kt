@@ -129,6 +129,9 @@ abstract class ItemDao {
     @Query("DELETE FROM items WHERE id IN (:ids)")
     abstract suspend fun deleteIds(ids: List<String>)
 
+    @Query("DELETE FROM items WHERE sourceId IN (:sourceIds)")
+    abstract suspend fun deleteSources(sourceIds: List<String>)
+
     @Query("DELETE FROM items WHERE sourceId NOT IN (:sourceIds)")
     abstract suspend fun deleteNotInSources(sourceIds: List<String>)
 
