@@ -77,6 +77,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import com.israk.dhakaflix.data.Updater.State as UpdState
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
@@ -1213,21 +1214,20 @@ private fun UpdateCard() {
         Text(t("Installed: v${BuildConfig.VERSION_NAME}", "এখন আছে: v${BuildConfig.VERSION_NAME}"), color = TextDim, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(12.dp))
         val U = com.israk.dhakaflix.data.Updater
-        val S = com.israk.dhakaflix.data.Updater.State
         val ctx = androidx.compose.ui.platform.LocalContext.current
         val tv = LocalIsTv.current
         var showNotes by remember { mutableStateOf(false) }
         // what the update is doing — the buttons below never change place, so the D-pad focus stays on the
         // button you pressed (it used to vanish with the old row and jump up to the top menu)
         when (val x = st) {
-            is S.Available -> ReleaseInfo(x.release, dhk)
-            is S.Downloading -> {
+            is UpdState.Available -> ReleaseInfo(x.release, dhk)
+            is UpdState.Downloading -> {
                 ReleaseInfo(x.release, dhk)
                 androidx.compose.material3.LinearProgressIndicator(progress = { x.progress }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                     color = MaterialTheme.colorScheme.primary, trackColor = Color.White.copy(alpha = .12f))
                 Spacer(Modifier.height(12.dp))
             }
-            is S.NeedsPermission -> {
+            is UpdState.NeedsPermission -> {
                 ReleaseInfo(x.release, dhk)
                 Text(
                     t("Android needs your OK before DhakaFlix can install updates. Turn on \"Unknown sources\" for DhakaFlix TV, come back and press Download & install again.",
@@ -1244,28 +1244,29 @@ private fun UpdateCard() {
                 )
                 Spacer(Modifier.height(10.dp))
             }
-            is S.Installing -> {
+            is UpdState.Installing -> {
                 ReleaseInfo(x.release, dhk)
                 Text(t("Installing… confirm on the screen that opens.", "ইনস্টল হইতাছে… যেই স্ক্রিন আসব ওইখানে হ্যাঁ দে।"), color = Color(0xFF93C5FD), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(10.dp))
             }
-            S.Checking -> { Text(t("Checking…", "দেখতাছি…"), color = TextDim, style = MaterialTheme.typography.bodyMedium); Spacer(Modifier.height(10.dp)) }
-            S.UpToDate -> { StatusLine(Color(0xFF34D399), t("You're on the latest version", "সবচেয়ে নতুনটাই চলতাছে")); Spacer(Modifier.height(10.dp)) }
-            is S.Failed -> { Text("⚠ ${x.message}", color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodySmall); Spacer(Modifier.height(10.dp)) }
+            UpdState.Checking -> { Text(t("Checking…", "দেখতাছি…"), color = TextDim, style = MaterialTheme.typography.bodyMedium); Spacer(Modifier.height(10.dp)) }
+            UpdState.UpToDate -> { StatusLine(Color(0xFF34D399), t("You're on the latest version", "সবচেয়ে নতুনটাই চলতাছে")); Spacer(Modifier.height(10.dp)) }
+            is UpdState.Failed -> { Text("⚠ ${x.message}", color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodySmall); Spacer(Modifier.height(10.dp)) }
             else -> Unit
         }
         val x = st
-        val pct = (x as? S.Downloading)?.let { (it.progress * 100).toInt() } ?: 0
+        val pct = (x as? UpdState.Downloading)?.let { (it.progress * 100).toInt() } ?: 0
         // main button: one slot whose text and action follow the state
-        val (mainText, mainAction): Pair<String, () -> Unit> = when (x) {
-            is S.Available -> t("Download & install", "নামা আর ইনস্টল কর") to { U.downloadAndInstall(x.release) }
-            is S.Downloading -> t("Downloading… $pct%", "নামতাছে… ${com.israk.dhakaflix.ui.components.Bangla.digits(pct.toString())}%") to {}
-            is S.Installing -> t("Installing…", "ইনস্টল হইতাছে…") to {}
-            is S.NeedsPermission -> t("Open settings", "সেটিংস খোল") to { U.openInstallPermission(ctx); Unit }
-            S.Checking -> t("Checking…", "দেখতাছি…") to {}
+        val main: Pair<String, () -> Unit> = when (x) {
+            is UpdState.Available -> t("Download & install", "নামা আর ইনস্টল কর") to { U.downloadAndInstall(x.release) }
+            is UpdState.Downloading -> t("Downloading… $pct%", "নামতাছে… ${com.israk.dhakaflix.ui.components.Bangla.digits(pct.toString())}%") to {}
+            is UpdState.Installing -> t("Installing…", "ইনস্টল হইতাছে…") to {}
+            is UpdState.NeedsPermission -> t("Open settings", "সেটিংস খোল") to { U.openInstallPermission(ctx); Unit }
+            UpdState.Checking -> t("Checking…", "দেখতাছি…") to {}
             else -> t("Check now", "এখনই দেখ") to { U.check() }
         }
-        val retry = (x as? S.NeedsPermission)?.release ?: (x as? S.Failed)?.release
+        val (mainText, mainAction) = main
+        val retry = (x as? UpdState.NeedsPermission)?.release ?: (x as? UpdState.Failed)?.release
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(mainText, primary = true, icon = Icons.Filled.Refresh, onClick = mainAction)
             PillButton(t("Release notes", "কী কী নতুন"), selected = showNotes, onClick = {
@@ -1274,7 +1275,7 @@ private fun UpdateCard() {
             })
             // shown last, so adding / removing it never moves the buttons before it
             if (retry != null) PillButton(
-                if (x is S.NeedsPermission) t("Download & install", "নামা আর ইনস্টল কর") else t("Try again", "আবার চেষ্টা কর"),
+                if (x is UpdState.NeedsPermission) t("Download & install", "নামা আর ইনস্টল কর") else t("Try again", "আবার চেষ্টা কর"),
                 onClick = { U.downloadAndInstall(retry) },
             )
         }
