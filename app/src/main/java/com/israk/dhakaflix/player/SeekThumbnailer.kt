@@ -25,7 +25,7 @@ import java.util.concurrent.Executors
  * - One frame at a time on one background thread, small RGB_565 bitmaps (≈40 KB each) for 1 GB TV sticks.
  * If the device can't read frames from the file, the preview just shows the time.
  */
-class SeekThumbnailer(private val scope: CoroutineScope, private val lowEnd: Boolean) {
+class SeekThumbnailer(private val scope: CoroutineScope, private val lowEnd: Boolean, private val enabled: Boolean = true) {
     private val worker = Executors.newSingleThreadExecutor()
     private val dispatcher = worker.asCoroutineDispatcher()
     private var retriever: MediaMetadataRetriever? = null
@@ -53,6 +53,7 @@ class SeekThumbnailer(private val scope: CoroutineScope, private val lowEnd: Boo
 
     /** The user is seeking to [positionMs]: show the nearest frame now, fetch the exact one. */
     fun request(url: String, positionMs: Long) {
+        if (!enabled) return
         if (url != this.url) reset(url)
         val bucket = (positionMs / 5_000) * 5_000
         showNearest(bucket)
@@ -61,6 +62,7 @@ class SeekThumbnailer(private val scope: CoroutineScope, private val lowEnd: Boo
 
     /** Called every tick while playing: slowly fill the strip across the whole film. */
     fun prefetch(url: String, durationMs: Long, playingSmoothly: Boolean) {
+        if (!enabled) return
         if (url != this.url) reset(url)
         if (broken || durationMs <= 0 || !playingSmoothly || busy) return
         val now = SystemClock.elapsedRealtime()

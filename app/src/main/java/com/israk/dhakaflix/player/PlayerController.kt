@@ -216,6 +216,9 @@ class PlayerController(
         lowEnd = (activity.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).let { am ->
             am.isLowRamDevice || android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem < 2_500_000_000L
         },
+        // TV: no seek thumbnails at all (reading frames competed with the video and slowed the TV stick);
+        // seeking there shows the slim time bar only
+        enabled = !com.israk.dhakaflix.MainActivity.isTvDevice(activity),
     )
     var previewAt by mutableLongStateOf(0L)
         private set
