@@ -111,7 +111,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
     private var syncJob: Job? = null
     private var enrichJob: Job? = null
     private var posterJob: Job? = null
-    private val net = Semaphore(4)
+    private val net = Semaphore(if (app.lowEnd) 2 else 4)
     private val seasonCache = ConcurrentHashMap<String, Map<Int, TmdbEpisode>>()
 
     val itemCount: Flow<Int> get() = db.items().countFlow().throttleLatest(1500).distinctUntilChanged()
@@ -133,10 +133,14 @@ class LibraryRepository(private val app: DhakaFlixApp) {
     fun checkOtherServers(maxAgeMs: Long = 6 * 3600_000L) {
         if (_sync.value.running || System.currentTimeMillis() - lastNewsCheck < maxAgeMs) return
         lastNewsCheck = System.currentTimeMillis()
-        scope.launch(Dispatchers.IO) {
+        scope.launch(app.background) {
             val enabled = settings.sources.value.filter { it.enabled && Defaults.isOtherServer(it.id) }
             if (enabled.isEmpty()) return@launch
-            val cache = db.dirs().all().associate { it.url to it.modified }
+            // only the folder dates this check needs, not the whole cache (that was megabytes on the TV stick)
+            val cache = HashMap<String, Long>()
+            suspend fun load(urls: Collection<String>) = urls.chunked(400).forEach { c ->
+                db.dirs().some(c).forEach { cache[it.url] = it.modified }
+            }
             val news = mutableListOf<String>()
             // RongDhong
             val rd = enabled.filter { Defaults.isRongDhong(it.id) }
@@ -144,6 +148,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
                 val mine = rd.filter { it.type == type }
                 if (mine.isEmpty() || mine.all { db.items().countForSource(it.id) == 0 }) continue
                 val key = "rd:$kind:" + mine.joinToString(",") { it.id }
+                load(listOf(key))
                 val fp = runCatching { rongDhong.fingerprint(kind).hashCode().toLong() }.getOrNull() ?: continue
                 if (cache[key] != fp) { news += "RongDhong"; break }
             }
@@ -151,6 +156,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
             for (src in enabled.filter { it.id.startsWith("bk-") }) {
                 if (db.items().countForSource(src.id) == 0) continue
                 val entries = runCatching { h5ai.list(src.url) }.getOrNull() ?: continue
+                load(entries.filter { it.isDir }.map { it.url })
                 val known = db.items().idsByParent(src.url).toHashSet()
                 val changed = entries.any { e ->
                     e.isDir && !Defaults.is3D(e.name) && !isJunkFolder(e.name) && when {
@@ -193,7 +199,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
     /** [manual] = asked for in Settings / Home; automatic syncs leave the other servers (RongDhong) alone. */
     fun startSync(force: Boolean, manual: Boolean = true) {
         if (syncJob?.isActive == true) return
-        syncJob = scope.launch(Dispatchers.IO) {
+        syncJob = scope.launch(app.background) {
             runSync(force, manual)
             startEnrich()
             if (!tmdb.hasKey) startPosterScan()
@@ -436,7 +442,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
 
     fun startEnrich() {
         if (enrichJob?.isActive == true || !tmdb.hasKey) return
-        enrichJob = scope.launch(Dispatchers.IO) {
+        enrichJob = scope.launch(app.background) {
             _enriching.value = true
             try { enrichLoop(); fillLanguages() } finally { _enriching.value = false }
             startPosterScan()
@@ -446,7 +452,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
     /** Uses the poster image stored inside the server folder when TMDB has none. */
     fun startPosterScan() {
         if (posterJob?.isActive == true) return
-        posterJob = scope.launch(Dispatchers.IO) {
+        posterJob = scope.launch(app.background) {
             val anyMeta = !tmdb.hasKey
             while (true) {
                 val batch = db.items().needingPoster(anyMeta, 40)
@@ -499,7 +505,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
     }
 
     private suspend fun enrichLoop() {
-        val sem = Semaphore(8)
+        val sem = Semaphore(if (app.lowEnd) 3 else 8)
         // titles already matched (DhakaFlix + RongDhong, which arrives TMDB-tagged): other servers' copies of
         // the same film borrow that match instead of asking TMDB — most of BokaSoka is matched this way, fast
         val known = HashMap<String, String>()

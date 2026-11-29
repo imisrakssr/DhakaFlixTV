@@ -348,6 +348,9 @@ interface DirCacheDao {
     @Query("SELECT * FROM dir_cache")
     suspend fun all(): List<DirCacheEntity>
 
+    @Query("SELECT * FROM dir_cache WHERE url IN (:urls)")
+    suspend fun some(urls: List<String>): List<DirCacheEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(e: DirCacheEntity)
 

@@ -34,6 +34,7 @@ import com.israk.dhakaflix.ui.theme.LocalStrings
 import com.israk.dhakaflix.ui.theme.ScaledDensity
 import com.israk.dhakaflix.ui.theme.stringsFor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -47,13 +48,23 @@ class MainActivity : ComponentActivity() {
         // New uploads show up on their own: incremental scan when the app opens and every 30 minutes.
         // Simkl (watched / watchlist / Continue Watching from other devices): on open and every 5 minutes.
         lifecycleScope.launch {
+            // On a TV stick, let the home page load and settle first, then start the background checks one
+            // after another instead of all at once (together they froze the screen for seconds after opening).
+            val gap = if (app.lowEnd) 6_000L else 0L
+            var first = true
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // (not on an empty library: then the first fill starts right away)
+                if (first && app.lowEnd && app.db.items().countFlow().first() > 0) delay(15_000)
+                first = false
                 while (true) {
                     app.library.syncIfStale(LibraryRepository.THIRTY_MINUTES)
-                    app.library.checkOtherServers()
+                    delay(gap)
                     app.library.simkl.syncIfStale()
+                    delay(gap)
+                    app.library.checkOtherServers()
+                    delay(gap)
                     com.israk.dhakaflix.data.Updater.checkIfStale()
-                    delay(5 * 60_000L)
+                    delay(5 * 60_000L - 3 * gap)
                 }
             }
         }
