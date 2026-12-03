@@ -286,13 +286,15 @@ class PlayerController(
         }
 
     /**
-     * The choices, best server first: the ones answering now, the fastest first (speeds within ~0.4 s count
+     * The choices, best server first: the ones answering now, DhakaFlix before the others, then the fastest (speeds within ~0.4 s count
      * as the same, then the better quality wins); servers that didn't answer go last. null = the original copy.
      */
     fun serverChoices(): List<com.israk.dhakaflix.data.AltServers.Alt?> =
         (listOf<com.israk.dhakaflix.data.AltServers.Alt?>(null) + altCopies).sortedWith(
             compareBy<com.israk.dhakaflix.data.AltServers.Alt?>(
                 { a -> if (answers(a)) 0 else 1 },
+                // DhakaFlix first whenever it answers
+                { a -> if ((a?.url ?: current.url).contains("172.16.50.")) 0 else 1 },
                 { a -> serverSpeed[a?.url ?: current.url]?.let { it / 400 } ?: Long.MAX_VALUE },
                 { a -> com.israk.dhakaflix.data.AltServers.qualityRank(a?.label ?: originLabel) },
             )

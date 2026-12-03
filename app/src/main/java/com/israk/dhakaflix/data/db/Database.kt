@@ -104,9 +104,10 @@ data class ProgressEntity(
     @get:Ignore val fraction: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 }
 
+// DhakaFlix's own copy first, then 1080p, 720p, the rest; newest last
 private const val PICK_ORDER =
-    "ORDER BY CASE WHEN LOWER(j.quality) = '1080p' THEN 0 WHEN LOWER(j.quality) = '720p' THEN 1 ELSE 2 END, " +
-        "(j.sourceId LIKE 'bk-%' OR j.sourceId LIKE 'rd-%'), j.uploadedAt DESC LIMIT 1"
+    "ORDER BY (j.sourceId LIKE 'bk-%' OR j.sourceId LIKE 'rd-%'), " +
+        "CASE WHEN LOWER(j.quality) = '1080p' THEN 0 WHEN LOWER(j.quality) = '720p' THEN 1 ELSE 2 END, j.uploadedAt DESC LIMIT 1"
 private const val PICK_STRICT =
     "(CASE WHEN id = (SELECT j.id FROM items j WHERE j.groupKey = items.groupKey " +
         "AND j.metaState IN (1, 3) AND j.tmdbId IS NOT NULL AND j.posterPath IS NOT NULL " + PICK_ORDER + ") THEN 1 ELSE 0 END)"
@@ -136,7 +137,14 @@ abstract class ItemDao {
     abstract suspend fun deleteNotInSources(sourceIds: List<String>)
 
     @Transaction
-    open suspend fun upsertListing(parent: String, items: List<ItemEntity>) {
+    open suspend fun upsertListing(parent: String, all: List<ItemEntity>) {
+        // RongDhong / BokaSoka: only what DhakaFlix doesn't have (DhakaFlix comes first; their copies of the
+        // same titles aren't kept — less to store, match and scan, so the TV stays lighter)
+        val items = if (all.firstOrNull()?.sourceId?.let { it.startsWith("rd-") || it.startsWith("bk-") } != true) all
+        else {
+            val covered = all.map { it.groupKey }.distinct().chunked(400).flatMap { onDhakaFlix(it) }.toHashSet()
+            all.filter { it.groupKey !in covered }
+        }
         val existing = idsByParent(parent).toHashSet()
         val fresh = items.filter { it.id !in existing }
         // new rows stay hidden until they are matched to TMDB (recomputePrimary shows them)
@@ -148,6 +156,23 @@ abstract class ItemDao {
         val gone = existing.filter { it !in keep }
         gone.chunked(500).forEach { deleteIds(it) }
     }
+
+    /** Which of these titles DhakaFlix itself has. */
+    @Query("SELECT DISTINCT groupKey FROM items WHERE groupKey IN (:keys) AND sourceId NOT LIKE 'rd-%' AND sourceId NOT LIKE 'bk-%'")
+    abstract suspend fun onDhakaFlix(keys: List<String>): List<String>
+
+    /**
+     * Drops RongDhong / BokaSoka titles DhakaFlix also has — same title and year, or (once matched) the same
+     * TMDB film / show. Ones you've started watching or saved are kept.
+     */
+    @Query(
+        "DELETE FROM items WHERE (sourceId LIKE 'rd-%' OR sourceId LIKE 'bk-%') " +
+            "AND id NOT IN (SELECT itemId FROM progress) AND id NOT IN (SELECT itemId FROM user_state) " +
+            "AND (EXISTS (SELECT 1 FROM items d WHERE d.groupKey = items.groupKey AND d.sourceId NOT LIKE 'rd-%' AND d.sourceId NOT LIKE 'bk-%') " +
+            "OR (tmdbId IS NOT NULL AND EXISTS (SELECT 1 FROM items d WHERE d.tmdbId = items.tmdbId AND d.type = items.type " +
+            "AND d.sourceId NOT LIKE 'rd-%' AND d.sourceId NOT LIKE 'bk-%')))"
+    )
+    abstract suspend fun dropOtherServerDuplicates(): Int
 
     @Query("SELECT * FROM items WHERE id = :id")
     abstract fun observe(id: String): Flow<ItemEntity?>
@@ -250,6 +275,7 @@ abstract class ItemDao {
     abstract suspend fun matchedWithPoster(): Int
 
     open suspend fun recomputePrimary() {
+        dropOtherServerDuplicates()
         if (matchedWithPoster() > 0) recomputePrimaryStrict() else recomputePrimaryLoose()
     }
 
