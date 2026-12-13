@@ -67,6 +67,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -142,7 +143,11 @@ fun PlayerScreen(c: PlayerController) {
 
         c.subtitleText?.let { SubtitleOverlay(it, raised = c.controlsVisible, scale = c.subScale, color = Color(c.subColorArgb)) }
 
-        if (c.buffering && c.resumeAsk == null && c.error == null && !c.serverAsk) {
+        // opening a title: its picture, dimmed, with the logo gently "breathing" until the first frame
+        val loading = !c.firstFrame && c.error == null && c.resumeAsk == null
+        AnimatedVisibility(loading, enter = fadeIn(tween(1)), exit = fadeOut(tween(350))) { LoadingCover(c) }
+        // later re-buffering: a small spinner, plus the loaded part of the seek bar (like YouTube)
+        if (!loading && c.buffering && c.resumeAsk == null && c.error == null && !c.serverAsk) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(54.dp), color = LocalAccent.current, strokeWidth = 4.dp)
         }
 
@@ -313,6 +318,49 @@ private fun SubtitleOverlay(text: String, raised: Boolean, scale: Float, color: 
             ),
             modifier = Modifier.background(Color.Black.copy(alpha = .35f), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 2.dp),
         )
+    }
+}
+
+/** Shown while a title opens: its picture under a dark shade, the title logo slowly pulsing in the middle. */
+@Composable
+private fun LoadingCover(c: PlayerController) {
+    val m = c.meta
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var logo by remember(m?.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(m?.id) {
+        if (m != null) logo = runCatching { com.israk.dhakaflix.DhakaFlixApp.instance.library.discovery.logoUrl(m) }.getOrNull()
+    }
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "breathe")
+    val k by pulse.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(1400, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "k",
+    )
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        val pic = com.israk.dhakaflix.data.tmdb.TmdbImages.url(m?.backdropPath, "w1280")
+            ?: com.israk.dhakaflix.data.tmdb.TmdbImages.url(m?.posterPath, "w780") ?: m?.localPoster
+        if (pic != null) coil.compose.AsyncImage(
+            coil.request.ImageRequest.Builder(ctx).data(pic).build(), null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .68f)))
+        Box(
+            Modifier.align(Alignment.Center).graphicsLayer {
+                val s = .95f + .07f * k
+                scaleX = s; scaleY = s; alpha = .6f + .4f * k
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (logo != null) coil.compose.AsyncImage(
+                logo, m?.displayTitle, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.height(120.dp).widthIn(max = 460.dp),
+            ) else Text(
+                m?.displayTitle ?: c.current.title, color = Color.White, style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 48.dp),
+            )
+        }
     }
 }
 
@@ -553,7 +601,10 @@ private fun SeekBar(c: PlayerController) {
         contentAlignment = Alignment.CenterStart,
     ) {
         val w = maxWidth
-        Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = .28f))) {
+        val loaded = if (c.duration > 0) (c.buffered.toFloat() / c.duration).coerceIn(frac, 1f) else frac
+        Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = .22f))) {
+            // already loaded ahead of the playhead (lighter grey), then what's been played
+            Box(Modifier.fillMaxHeight().fillMaxWidth(loaded).background(Color.White.copy(alpha = .45f)))
             Box(Modifier.fillMaxHeight().fillMaxWidth(frac).background(if (focused) Color.White else accent))
         }
         if (focused || !tv) {

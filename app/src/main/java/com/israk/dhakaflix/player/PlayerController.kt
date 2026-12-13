@@ -138,6 +138,13 @@ class PlayerController(
     }
 
     /** Library entry of what's playing (for the pause screen) + the current episode's TMDB info. */
+    /** False until the title actually starts showing: the poster-and-logo loading screen is up till then. */
+    var firstFrame by mutableStateOf(false)
+        private set
+    /** Loaded up to here (ms). */
+    var buffered by mutableLongStateOf(0L)
+        private set
+
     var meta by mutableStateOf<com.israk.dhakaflix.data.db.ItemEntity?>(null)
         private set
     var episodeInfo by mutableStateOf<com.israk.dhakaflix.data.tmdb.TmdbEpisode?>(null)
@@ -241,6 +248,7 @@ class PlayerController(
         introWindow = introStore.getString(playlist[i].itemId, null)?.split(',')
             ?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
         loadMeta(playlist[i])
+        firstFrame = false
         altPlaying = null
         serverAsk = false
         afterServer = null
@@ -273,7 +281,14 @@ class PlayerController(
                 altPlaying = if (pref == com.israk.dhakaflix.data.AltServers.serverOf(p.url)) null else found.firstOrNull { it.server == pref }
                 go()
             }
-            else -> { afterServer = go; buffering = false; serverAsk = true }
+            // no question: the best server plays (DhakaFlix whenever it answers, else the fastest that does);
+            // another one can still be picked from the Server button on the controls
+            else -> {
+                val best = serverChoices().firstOrNull()
+                altPlaying = best
+                preferredServer = best?.server ?: com.israk.dhakaflix.data.AltServers.serverOf(p.url)
+                go()
+            }
         }
     }
 
@@ -476,6 +491,8 @@ class PlayerController(
         if (!subsChecked && duration > 0 && position > 1500) ensureDefaultSubs(e)
         isPlaying = e.isPlaying
         buffering = e.isBuffering
+        buffered = e.bufferedPosition.coerceAtLeast(position)
+        if (!firstFrame && isPlaying && !buffering && e.position > 0) firstFrame = true
         // fill the seek-preview strip slowly while the film plays smoothly
         // Filling the thumbnail strip decodes frames from a second copy of the stream. On a TV stick that
         // competes with the video decoder and makes playback stutter, so there it's done only while paused

@@ -836,13 +836,21 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         val u = db.user().get(id) ?: UserStateEntity(id)
         db.user().put(u.copy(inWatchlist = !u.inWatchlist, watchlistAt = System.currentTimeMillis()))
         simkl.onWatchlist(id, !u.inWatchlist)
+        if (!u.inWatchlist) com.israk.dhakaflix.ui.AppEvents.toast("Added to Watchlist", "Watchlist-এ রাখলাম")
+        else com.israk.dhakaflix.ui.AppEvents.toast("Removed from Watchlist", "Watchlist থেইকা সরাইলাম")
     }
 
+    /** Watched: also leaves the watchlist (a watched title doesn't need to stay "to watch"). */
     suspend fun setWatched(id: String, watched: Boolean): Unit = withContext(Dispatchers.IO) {
         val u = db.user().get(id) ?: UserStateEntity(id)
-        db.user().put(u.copy(watched = watched, watchedAt = System.currentTimeMillis()))
+        val leaveList = watched && u.inWatchlist
+        db.user().put(u.copy(watched = watched, watchedAt = System.currentTimeMillis(), inWatchlist = if (watched) false else u.inWatchlist))
         if (watched) db.progress().completeItem(id)
         if (u.watched != watched) simkl.onWatched(id, watched)
+        if (leaveList) simkl.onWatchlist(id, false)
+        if (watched) com.israk.dhakaflix.ui.AppEvents.toast(if (leaveList) "Marked as watched · removed from Watchlist" else "Marked as watched",
+            if (leaveList) "দেখা হইছে · Watchlist থেইকা সরাইলাম" else "দেখা হইছে বইলা রাখলাম")
+        else com.israk.dhakaflix.ui.AppEvents.toast("Marked as unwatched", "না-দেখা কইরা দিলাম")
         Unit
     }
 
@@ -850,6 +858,8 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         val u = db.user().get(id) ?: UserStateEntity(id)
         db.user().put(u.copy(inWatchlist = inList, watchlistAt = System.currentTimeMillis()))
         if (u.inWatchlist != inList) simkl.onWatchlist(id, inList)
+        if (inList) com.israk.dhakaflix.ui.AppEvents.toast("Added to Watchlist", "Watchlist-এ রাখলাম")
+        else com.israk.dhakaflix.ui.AppEvents.toast("Removed from Watchlist", "Watchlist থেইকা সরাইলাম")
     }
 
     /** "Remove from My Library": out of the watchlist, history and continue watching. */
@@ -861,19 +871,28 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         // tell Simkl too, or the next sync puts it straight back
         if (u.watched) simkl.onWatched(id, false)
         if (u.inWatchlist) simkl.onWatchlist(id, false)
+        com.israk.dhakaflix.ui.AppEvents.toast("Removed from My Library", "My Library থেইকা সরাইলাম")
     }
 
     suspend fun removeFromContinue(itemId: String): Unit = withContext(Dispatchers.IO) {
-        db.progress().completeItem(itemId)
+        // every copy of the title (the same film can sit in Continue Watching under two copies)
+        val item = db.items().get(itemId)
+        val ids = (item?.groupKey?.let { g -> db.items().versionsNow(g).map { it.id } }.orEmpty() + itemId).distinct()
+        ids.forEach { db.progress().completeItem(it) }
         simkl.onContinueRemoved(itemId)
+        com.israk.dhakaflix.ui.AppEvents.toast("Removed from Continue Watching", "Continue Watching থেইকা সরাইলাম")
     }
 
     // ---------------------------------------------------------------- flows
 
     fun continueWatching(): Flow<List<ContinueEntry>> = db.progress().inProgress().map { list ->
-        val latest = list.distinctBy { it.itemId }.take(20)
+        val latest = list.distinctBy { it.itemId }.take(40)
         val items = db.items().getMany(latest.map { it.itemId }).associateBy { it.id }
+        // one card per title: the same film can be saved under two copies (a DhakaFlix folder and another
+        // copy, or what Simkl's playback sync matched) — keep the most recent (the list is newest first)
         latest.mapNotNull { p -> items[p.itemId]?.let { ContinueEntry(p, it) } }
+            .distinctBy { e -> e.item.tmdbId?.let { "${e.item.type}:$it" } ?: e.item.groupKey }
+            .take(20)
     }.distinctUntilChanged()
 
     fun featured(): Flow<List<ItemEntity>> = gentle { db.items().featured(8) }

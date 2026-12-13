@@ -54,7 +54,7 @@ object Bangla {
 
     /** "২২ এ নভেম্বর, রবিবার" in Dhakaiya, "Sunday, 22 November" otherwise. */
     fun date(time: java.util.Date, bn: Boolean): String =
-        if (bn) digits(java.text.SimpleDateFormat("d", Locale.US).format(time)) + " এ " +
+        if (bn) digits(java.text.SimpleDateFormat("d", Locale.US).format(time)) + " " +
             java.text.SimpleDateFormat("MMMM", locale).format(time) + ", " + java.text.SimpleDateFormat("EEEE", locale).format(time)
         else java.text.SimpleDateFormat("EEEE, d MMMM", Locale.US).format(time)
 }

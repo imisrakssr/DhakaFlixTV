@@ -57,6 +57,8 @@ interface VideoEngine {
     val isBuffering: Boolean
     val position: Long
     val duration: Long
+    /** How far ahead the stream is already loaded (for the grey "buffered" part of the seek bar). */
+    val bufferedPosition: Long get() = position
     fun seekTo(ms: Long)
     fun audioTracks(): List<TrackOption>
     fun selectAudio(id: String)
@@ -239,6 +241,7 @@ class ExoEngine(private val ctx: Context, preferSubs: Boolean) : VideoEngine {
     override val isPlaying get() = player.isPlaying
     override val isBuffering get() = player.playbackState == Player.STATE_BUFFERING
     override val position get() = player.currentPosition
+    override val bufferedPosition get() = player.bufferedPosition
     override val duration get() = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
     override fun seekTo(ms: Long) {
         // never let "+10s" snap back to an earlier keyframe (or "-10s" forward)

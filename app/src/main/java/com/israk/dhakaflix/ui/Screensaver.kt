@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,36 @@ object AppEvents {
     val screensaverOn = MutableStateFlow(false)
     /** Bumped when the tab that is already open is picked again: the page scrolls back to the top. */
     val scrollTop = MutableStateFlow(0)
+    /** Short confirmation at the bottom ("Marked as watched"): English and Dhakaiya text, and a counter. */
+    val toast = MutableStateFlow<Triple<String, String, Long>?>(null)
+    fun toast(en: String, dhk: String) { toast.value = Triple(en, dhk, System.nanoTime()) }
+}
+
+/** The confirmation toast (shown over everything, gone after 2 s). */
+@androidx.compose.runtime.Composable
+fun AppToast(modifier: Modifier = Modifier) {
+    val t by AppEvents.toast.collectAsState()
+    val bn = com.israk.dhakaflix.ui.components.isDhakaiya()
+    var shown by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(t) {
+        val x = t ?: return@LaunchedEffect
+        shown = if (bn) x.second else x.first
+        delay(2_000)
+        shown = null
+    }
+    AnimatedVisibility(shown != null, modifier = modifier, enter = fadeIn(tween(150)), exit = fadeOut(tween(250))) {
+        Row(
+            Modifier.padding(bottom = 40.dp)
+                .clip(RoundedCornerShape(50)).background(Color(0xEE1C1F26))
+                .padding(horizontal = 20.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.CheckCircle, null,
+                tint = com.israk.dhakaflix.ui.theme.LocalAccent.current, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(shown.orEmpty(), color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        }
+    }
 }
 
 /** Runs [toTop] when the current tab is picked again in the menu. */

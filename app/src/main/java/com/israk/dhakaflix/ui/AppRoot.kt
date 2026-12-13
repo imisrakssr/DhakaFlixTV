@@ -208,6 +208,7 @@ fun AppRoot(onExit: () -> Unit) {
             }
         }
     }
+    AppToast(Modifier.align(Alignment.BottomCenter))
     if (LocalIsTv.current) Screensaver()
     }
 }

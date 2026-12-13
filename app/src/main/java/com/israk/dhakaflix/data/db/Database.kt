@@ -398,7 +398,7 @@ interface UserDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(e: UserStateEntity)
 
-    @Query("SELECT items.* FROM items INNER JOIN user_state ON items.id = user_state.itemId WHERE user_state.inWatchlist = 1 ORDER BY user_state.watchlistAt DESC")
+    @Query("SELECT items.* FROM items INNER JOIN user_state ON items.id = user_state.itemId WHERE user_state.inWatchlist = 1 AND user_state.watched = 0 ORDER BY user_state.watchlistAt DESC")
     fun watchlist(): Flow<List<ItemEntity>>
 
     @Query("SELECT items.* FROM items INNER JOIN user_state ON items.id = user_state.itemId WHERE user_state.watched = 1 ORDER BY user_state.watchedAt DESC LIMIT 100")
@@ -410,7 +410,7 @@ interface UserDao {
     @Query("SELECT * FROM user_state")
     suspend fun all(): List<UserStateEntity>
 
-    @Query("SELECT COUNT(*) FROM user_state WHERE inWatchlist = 1")
+    @Query("SELECT COUNT(*) FROM user_state WHERE inWatchlist = 1 AND watched = 0")
     suspend fun watchlistCount(): Int
 }
 
