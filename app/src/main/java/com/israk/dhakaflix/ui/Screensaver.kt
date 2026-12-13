@@ -11,6 +11,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
@@ -86,7 +88,7 @@ fun AppToast(modifier: Modifier = Modifier) {
                 .padding(horizontal = 20.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.CheckCircle, null,
+            androidx.compose.material3.Icon(Icons.Filled.Check, null,
                 tint = com.israk.dhakaflix.ui.theme.LocalAccent.current, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
             Text(shown.orEmpty(), color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
