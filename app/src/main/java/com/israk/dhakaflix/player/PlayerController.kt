@@ -870,10 +870,19 @@ class PlayerController(
             panel != null -> panel = PlayerController.Panel.OPTIONS.takeIf { panel in setOf(Panel.SYNC, Panel.AUDIO_SYNC, Panel.SPEED, Panel.ASPECT, Panel.SUB_SIZE, Panel.SUB_COLOR, Panel.SLEEP, Panel.SERVER) }
             resumeAsk != null -> activity.finish()
             error != null -> { save(); activity.finish() }
-            controlsVisible -> controlsVisible = false
-            else -> exitAsk = true
+            // no "exit?" question: BACK twice within 2 s leaves (the first one says so and hides the controls)
+            else -> {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBack < 2_000) exit()
+                else {
+                    lastBack = now
+                    controlsVisible = false
+                    toast = tr("Press BACK again to exit", "বাইর হইতে আবার BACK চাপ")
+                }
+            }
         }
     }
+    private var lastBack = 0L
 
     // ------------------------------------------------------------ engine callbacks
 

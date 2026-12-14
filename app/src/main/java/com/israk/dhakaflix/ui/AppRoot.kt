@@ -244,6 +244,7 @@ private fun MainScaffold(tab: Tab, currentTab: () -> Tab, onTab: (Tab) -> Unit, 
     val navLock = remember { mutableStateOf(false) }
     var railActive by remember { mutableStateOf(false) }
     var askExit by remember { mutableStateOf(false) }
+    val lastBack = remember { longArrayOf(0L) }
     val scope = rememberCoroutineScope()
     val fm = LocalFocusManager.current
 
@@ -257,7 +258,15 @@ private fun MainScaffold(tab: Tab, currentTab: () -> Tab, onTab: (Tab) -> Unit, 
         when {
             isTv && !navFocused -> focusNav()
             tab != Tab.HOME -> onTab(Tab.HOME)
-            else -> askExit = true
+            // like other apps: BACK twice within 2 s closes the app, the first one just says so
+            else -> {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastBack[0] < 2_000) onExit()
+                else {
+                    lastBack[0] = now
+                    AppEvents.toast("Press BACK again to exit", "বাইর হইতে আবার BACK চাপ")
+                }
+            }
         }
     }
     if (askExit) ExitDialog(onStay = { askExit = false }, onExit = onExit)
