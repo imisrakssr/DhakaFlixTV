@@ -125,20 +125,28 @@ class ExoEngine(private val ctx: Context, preferSubs: Boolean) : VideoEngine {
         // LAN streaming on a 1 GB TV stick: modest buffer, quick start
         .setLoadControl(
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(8_000, 30_000, 1_000, 2_000)
+                // start (or resume) once 0.6 s is loaded instead of 1 s
+                .setBufferDurationsMs(8_000, 30_000, 600, 2_000)
                 .setTargetBufferBytes(32 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
         )
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(
+                // OkHttp keeps the connection to the server open between requests. Resuming an MKV takes
+                // several jumps (file start → index at the end → the resume point); reusing one connection
+                // instead of opening a new one each time makes resuming noticeably quicker.
                 DefaultDataSource.Factory(
                     ctx,
-                    DefaultHttpDataSource.Factory()
-                        .setUserAgent("DhakaFlixTV")
-                        .setConnectTimeoutMs(15_000)
-                        .setReadTimeoutMs(20_000)
-                        .setAllowCrossProtocolRedirects(true),
+                    androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(
+                        com.israk.dhakaflix.DhakaFlixApp.instance.http.newBuilder()
+                            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                            // no overall limit: a film streams on one request for as long as it plays
+                            .callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+                            .followRedirects(true).followSslRedirects(true)
+                            .build()
+                    ).setUserAgent("DhakaFlixTV"),
                 ),
             )
         )
@@ -231,6 +239,8 @@ class ExoEngine(private val ctx: Context, preferSubs: Boolean) : VideoEngine {
                 .build()
         }
         val item = MediaItem.Builder().setUri(url).setSubtitleConfigurations(subs).build()
+        // resuming: start at the keyframe just before the saved spot (no decoding forward to the exact frame)
+        if (startMs > 0) player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
         player.setMediaItem(item, startMs.coerceAtLeast(0))
         player.prepare()
         player.playWhenReady = true

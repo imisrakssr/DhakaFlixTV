@@ -156,6 +156,7 @@ dependencies {
     val media3 = "1.9.0"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:$media3+1")
     implementation("org.videolan.android:libvlc-all:3.6.0")
 }
