@@ -420,7 +420,9 @@ class PlayerController(
         mem?.aspect?.let { scaleMode = it }
         e.load(alt?.url ?: item.url, startAt, engineSubs)
         buffering = true
-        showControls()
+        // the controls stay hidden while the title opens (poster + breathing logo); a key press or a
+        // touch brings them up
+        controlsVisible = false
         scope.launch {
             delay(1500)
             engine?.let {

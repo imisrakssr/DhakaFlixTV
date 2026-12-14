@@ -68,6 +68,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -464,11 +466,15 @@ fun <T> MediaRow(
     key: (T) -> Any,
     modifier: Modifier = Modifier,
     nav: RowNav? = null,
+    /** Coming into the row from above / below lands on its first card (then on the last one used), not
+     *  on whichever card happens to be under the focus. */
+    enterAtLast: Boolean = false,
     itemContent: @Composable (T) -> Unit,
 ) {
     if (items.isEmpty()) return
     val edge = LocalEdge.current
     var lastIdx by remember { mutableIntStateOf(0) }
+    val enterFr = remember { FocusRequester() }
     Column(modifier.fillMaxWidth()) {
         Text(
             title, Modifier.padding(start = edge, bottom = 2.dp),
@@ -477,7 +483,9 @@ fun <T> MediaRow(
         val leftNav = com.israk.dhakaflix.DhakaFlixApp.instance.settings.navPosition.collectAsState().value == "left"
         PivotScroll(enabled = LocalIsTv.current, pivot = edge) {
         LazyRow(
-            modifier = Modifier.onPreviewKeyEvent { e ->
+            modifier = Modifier
+                .then(if (enterAtLast) Modifier.focusProperties { enter = { enterFr } }.focusGroup() else Modifier)
+                .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
                     Key.DirectionDown -> if (nav != null) { nav.onDown(); true } else false
@@ -497,6 +505,7 @@ fun <T> MediaRow(
                 Box(
                     Modifier
                         .then(if (nav != null && isLast) Modifier.focusRequester(nav.focusRequester) else Modifier)
+                        .then(if (enterAtLast && isLast) Modifier.focusRequester(enterFr) else Modifier)
                         .onFocusChanged { f -> if (f.hasFocus && lastIdx != i) lastIdx = i }
                 ) { itemContent(it) }
             }

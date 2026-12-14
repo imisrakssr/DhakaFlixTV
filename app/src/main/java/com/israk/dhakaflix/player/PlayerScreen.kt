@@ -276,6 +276,8 @@ private fun PauseInfo(c: PlayerController) {
                 Spacer(Modifier.height(10.dp))
                 Text(facts.joinToString("   ·   "), color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodyLarge)
             }
+            // IMDb / Rotten Tomatoes etc. (same chips as the movie page; needs the MDBList key)
+            if (m != null) com.israk.dhakaflix.ui.detail.ExternalRatings(m)
             c.current.subtitle?.let { sub ->
                 Spacer(Modifier.height(14.dp))
                 Text(

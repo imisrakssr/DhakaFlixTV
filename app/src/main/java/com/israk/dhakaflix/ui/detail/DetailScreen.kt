@@ -267,6 +267,8 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
         )
         if (isTv) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Bg)))
 
+        // TV: the page only moves when the focused thing nears an edge (same calm feel as Home)
+        com.israk.dhakaflix.ui.components.CalmVerticalScroll(topMargin = 44.dp) {
         LazyColumn(
             Modifier.fillMaxSize().dpadScrollFallback(detailList),
             state = detailList,
@@ -389,44 +391,43 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
                 }
             }
 
-            // Cast — pick someone to see their other titles that our servers have
+            // Cast — pick someone to see their other titles on our servers. The rows glide like Home's rows
+            // and, coming down into them, start at the first card.
             val cast = repo.tmdb.castFromJson(cur.castJson)
             if (cast.isNotEmpty()) {
                 item(key = "cast") {
-                    Column {
-                        Section(s.cast)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                            items(cast.size) { ci ->
-                                val p = cast[ci]
-                                val picked = castPick?.name == p.name
-                                FocusFrame(
-                                    onClick = { castPick = if (picked) null else p },
-                                    shape = RoundedCornerShape(16.dp), focusedScale = 1.05f,
-                                    modifier = Modifier.width(96.dp),
-                                ) { focused ->
-                                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Box(
-                                            Modifier.size(78.dp).clip(CircleShape).background(Surface2)
-                                                .then(if (picked) Modifier.border(3.dp, LocalAccent.current, CircleShape) else Modifier),
-                                        ) {
-                                            AsyncImage(
-                                                model = TmdbImages.url(p.profilePath, "w185"), contentDescription = p.name,
-                                                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                                            )
-                                        }
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(p.name, color = if (picked) LocalAccent.current else Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        p.character?.let { Text(it, color = TextDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    androidx.compose.runtime.CompositionLocalProvider(com.israk.dhakaflix.ui.theme.LocalEdge provides 0.dp) {
+                        com.israk.dhakaflix.ui.components.MediaRow(s.cast, cast, key = { it.id ?: it.name }, enterAtLast = true) { p ->
+                            val picked = castPick?.name == p.name
+                            FocusFrame(
+                                onClick = { castPick = if (picked) null else p },
+                                shape = RoundedCornerShape(16.dp), focusedScale = 1.05f,
+                                modifier = Modifier.width(96.dp),
+                            ) { focused ->
+                                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(
+                                        Modifier.size(78.dp).clip(CircleShape).background(Surface2)
+                                            .then(if (picked) Modifier.border(3.dp, LocalAccent.current, CircleShape) else Modifier),
+                                    ) {
+                                        AsyncImage(
+                                            model = TmdbImages.url(p.profilePath, "w185"), contentDescription = p.name,
+                                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                                        )
                                     }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(p.name, color = if (picked) LocalAccent.current else Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    p.character?.let { Text(it, color = TextDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 }
                             }
                         }
                     }
                 }
                 castPick?.let { who ->
-                    item(key = "cast-titles") {
+                    val films = castTitles.filter { !it.isSeries }
+                    val shows = castTitles.filter { it.isSeries }
+                    item(key = "cast-name") {
                         Column {
-                            Section(if (dhakaiyaUi) "${who.name} — আমাগো সার্ভারে" else "${who.name} — on our servers")
+                            Section(who.name)
                             when {
                                 castLoading -> Text(if (dhakaiyaUi) "খুঁজতাছি…" else "Looking…", color = TextDim, style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.padding(vertical = 10.dp))
@@ -434,12 +435,20 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
                                     if (dhakaiyaUi) "এই মানুষের আর কিছু আমাগো সার্ভারে নাই।" else "Nothing else with them on our servers.",
                                     color = TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 10.dp),
                                 )
-                                else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                                    items(castTitles.size, key = { castTitles[it].id }) { ti ->
-                                        val m = castTitles[ti]
-                                        PosterCard(m, width = 130.dp, onClick = { onOpen(m.id) })
-                                    }
-                                }
+                            }
+                        }
+                    }
+                    if (!castLoading && films.isNotEmpty()) item(key = "cast-movies:${who.name}") {
+                        androidx.compose.runtime.CompositionLocalProvider(com.israk.dhakaflix.ui.theme.LocalEdge provides 0.dp) {
+                            com.israk.dhakaflix.ui.components.MediaRow(if (dhakaiyaUi) "মুভি" else "Movies", films, key = { it.id }, enterAtLast = true) { m ->
+                                PosterCard(m, width = 130.dp, onClick = { onOpen(m.id) })
+                            }
+                        }
+                    }
+                    if (!castLoading && shows.isNotEmpty()) item(key = "cast-series:${who.name}") {
+                        androidx.compose.runtime.CompositionLocalProvider(com.israk.dhakaflix.ui.theme.LocalEdge provides 0.dp) {
+                            com.israk.dhakaflix.ui.components.MediaRow(if (dhakaiyaUi) "সিরিজ" else "Series", shows, key = { it.id }, enterAtLast = true) { m ->
+                                PosterCard(m, width = 130.dp, onClick = { onOpen(m.id) })
                             }
                         }
                     }
@@ -466,6 +475,7 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
             item(key = "raw") {
                 Text(cur.rawName, color = TextDim.copy(alpha = .5f), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 16.dp))
             }
+        }
         }
         // phone only: Back button fixed in the top-left corner (TV uses the remote's BACK, as in v1.0.21)
         if (!isTv) PillButton(
@@ -573,7 +583,7 @@ private fun EpisodeRow(v: VideoFile, tmdb: TmdbEpisode?, progress: ProgressEntit
 
 /** IMDb / RT / Metacritic / Letterboxd chips from MDBList (only when a key is set). */
 @Composable
-private fun ExternalRatings(item: com.israk.dhakaflix.data.db.ItemEntity) {
+internal fun ExternalRatings(item: com.israk.dhakaflix.data.db.ItemEntity) {
     val repo = com.israk.dhakaflix.DhakaFlixApp.instance.library
     val tmdb = item.tmdbId ?: return
     val key by com.israk.dhakaflix.DhakaFlixApp.instance.settings.mdblistKey.collectAsState()
