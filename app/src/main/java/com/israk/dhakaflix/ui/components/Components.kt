@@ -459,6 +459,7 @@ fun ProgressLine(progress: Float, modifier: Modifier = Modifier) {
 /** Explicit D-pad handling for a row inside a vertical list (TV). */
 class RowNav(val focusRequester: FocusRequester, val onUp: () -> Unit, val onDown: () -> Unit)
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun <T> MediaRow(
     title: String,
