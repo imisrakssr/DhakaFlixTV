@@ -317,7 +317,7 @@ private fun SubtitleOverlay(text: String, raised: Boolean, scale: Float, color: 
                 color = color, fontSize = 26.sp * scale, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
                 shadow = Shadow(Color.Black, blurRadius = 8f),
             ),
-            modifier = Modifier.background(Color.Black.copy(alpha = .35f), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
         )
     }
 }
