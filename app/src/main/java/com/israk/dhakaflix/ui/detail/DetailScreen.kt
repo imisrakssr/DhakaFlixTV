@@ -48,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
@@ -396,7 +397,7 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
             val cast = repo.tmdb.castFromJson(cur.castJson)
             if (cast.isNotEmpty()) {
                 item(key = "cast") {
-                    androidx.compose.runtime.CompositionLocalProvider(com.israk.dhakaflix.ui.theme.LocalEdge provides 0.dp) {
+                    Box(Modifier.fullBleed(edge)) {
                         com.israk.dhakaflix.ui.components.MediaRow(s.cast, cast, key = { it.id ?: it.name }, enterAtLast = true) { p ->
                             val picked = castPick?.name == p.name
                             FocusFrame(
@@ -439,14 +440,14 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
                         }
                     }
                     if (!castLoading && films.isNotEmpty()) item(key = "cast-movies:${who.name}") {
-                        androidx.compose.runtime.CompositionLocalProvider(com.israk.dhakaflix.ui.theme.LocalEdge provides 0.dp) {
+                        Box(Modifier.fullBleed(edge)) {
                             com.israk.dhakaflix.ui.components.MediaRow(if (dhakaiyaUi) "মুভি" else "Movies", films, key = { it.id }, enterAtLast = true) { m ->
                                 PosterCard(m, width = 130.dp, onClick = { onOpen(m.id) })
                             }
                         }
                     }
                     if (!castLoading && shows.isNotEmpty()) item(key = "cast-series:${who.name}") {
-                        androidx.compose.runtime.CompositionLocalProvider(com.israk.dhakaflix.ui.theme.LocalEdge provides 0.dp) {
+                        Box(Modifier.fullBleed(edge)) {
                             com.israk.dhakaflix.ui.components.MediaRow(if (dhakaiyaUi) "সিরিজ" else "Series", shows, key = { it.id }, enterAtLast = true) { m ->
                                 PosterCard(m, width = 130.dp, onClick = { onOpen(m.id) })
                             }
@@ -615,4 +616,13 @@ internal fun ExternalRatings(item: com.israk.dhakaflix.data.db.ItemEntity) {
             }
         }
     }
+}
+
+
+/** Lets a row inside the padded page reach both screen edges, so it scrolls and pads exactly like Home's rows. */
+private fun Modifier.fullBleed(edge: androidx.compose.ui.unit.Dp): Modifier = layout { m, c ->
+    val e = edge.roundToPx()
+    val w = c.maxWidth + e * 2
+    val p = m.measure(c.copy(minWidth = w, maxWidth = w))
+    layout(c.maxWidth, p.height) { p.place(-e, 0) }
 }

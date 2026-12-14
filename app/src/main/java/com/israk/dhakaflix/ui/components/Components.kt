@@ -476,6 +476,8 @@ fun <T> MediaRow(
     val edge = LocalEdge.current
     var lastIdx by remember { mutableIntStateOf(0) }
     val enterFr = remember { FocusRequester() }
+    // how many cards currently carry enterFr (0 while that card isn't on screen): only then may focus be sent to it
+    val enterAttached = remember { intArrayOf(0) }
     Column(modifier.fillMaxWidth()) {
         Text(
             title, Modifier.padding(start = edge, bottom = 2.dp),
@@ -485,7 +487,7 @@ fun <T> MediaRow(
         PivotScroll(enabled = LocalIsTv.current, pivot = edge) {
         LazyRow(
             modifier = Modifier
-                .then(if (enterAtLast) Modifier.focusProperties { enter = { enterFr } }.focusGroup() else Modifier)
+                .then(if (enterAtLast) Modifier.focusProperties { enter = { if (enterAttached[0] > 0) enterFr else FocusRequester.Default } }.focusGroup() else Modifier)
                 .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
@@ -508,7 +510,13 @@ fun <T> MediaRow(
                         .then(if (nav != null && isLast) Modifier.focusRequester(nav.focusRequester) else Modifier)
                         .then(if (enterAtLast && isLast) Modifier.focusRequester(enterFr) else Modifier)
                         .onFocusChanged { f -> if (f.hasFocus && lastIdx != i) lastIdx = i }
-                ) { itemContent(it) }
+                ) {
+                    if (enterAtLast && isLast) androidx.compose.runtime.DisposableEffect(Unit) {
+                        enterAttached[0]++
+                        onDispose { enterAttached[0]-- }
+                    }
+                    itemContent(it)
+                }
             }
         }
         }

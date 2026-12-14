@@ -112,12 +112,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var lastClickFx = 0L
+    private val isTv by lazy { isTvDevice(this) }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         com.israk.dhakaflix.ui.AppEvents.lastInput = android.os.SystemClock.elapsedRealtime()
         if (event.action == android.view.KeyEvent.ACTION_DOWN) when (event.keyCode) {
             android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN,
             android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT ->
                 com.israk.dhakaflix.ui.NavGate.lastDir = event.keyCode
+        }
+        // TV: the usual click sound on D-pad moves and OK, like the rest of Android TV (Compose doesn't play
+        // it by itself). The system's own "sound effects" setting still decides whether it plays at all.
+        if (isTv && event.action == android.view.KeyEvent.ACTION_DOWN && !com.israk.dhakaflix.ui.AppEvents.screensaverOn.value) {
+            val fx = when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_DPAD_UP -> android.media.AudioManager.FX_FOCUS_NAVIGATION_UP
+                android.view.KeyEvent.KEYCODE_DPAD_DOWN -> android.media.AudioManager.FX_FOCUS_NAVIGATION_DOWN
+                android.view.KeyEvent.KEYCODE_DPAD_LEFT -> android.media.AudioManager.FX_FOCUS_NAVIGATION_LEFT
+                android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> android.media.AudioManager.FX_FOCUS_NAVIGATION_RIGHT
+                android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> android.media.AudioManager.FX_KEY_CLICK
+                else -> -1
+            }
+            // held keys repeat fast: one click every ~90 ms at most
+            val now = android.os.SystemClock.uptimeMillis()
+            if (fx >= 0 && (event.repeatCount == 0 || now - lastClickFx > 90)) {
+                lastClickFx = now
+                (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).playSoundEffect(fx)
+            }
         }
         // any key just wakes the screensaver up
         if (com.israk.dhakaflix.ui.AppEvents.screensaverOn.value) {
