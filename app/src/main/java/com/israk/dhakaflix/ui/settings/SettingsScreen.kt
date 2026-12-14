@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 
 package com.israk.dhakaflix.ui.settings
 
@@ -72,6 +72,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -162,6 +163,7 @@ fun SettingsScreen() {
         val leaving = remember { booleanArrayOf(false) }
         val sectionFrs = remember { Section.entries.associateWith { FocusRequester() } }
         val paneFr = remember { FocusRequester() }
+        val restoreFr = remember { FocusRequester() }
         // bumped when the pane is entered from the list: its list goes back to the top first
         var toTop by remember { androidx.compose.runtime.mutableIntStateOf(0) }
         val fm = LocalFocusManager.current
@@ -221,7 +223,19 @@ fun SettingsScreen() {
                     .focusRequester(paneFr)
                     // a focus group: asking it for focus lands on its first (top-left) setting
                     .focusGroup()
-                    .onFocusChanged { inPane = it.hasFocus }
+                    .onFocusChanged {
+                        val had = inPane
+                        inPane = it.hasFocus
+                        // Focus fell out of the pane without LEFT (pressing a setting rebuilt the button it was
+                        // on): Android would put it on the top menu. Put it back where it was in the pane.
+                        if (had && !it.hasFocus && !leaving[0]) scope.launch {
+                            delay(50)
+                            if (!inPane && !leaving[0]) {
+                                if (!runCatching { restoreFr.requestFocus() }.getOrDefault(false))
+                                    runCatching { paneFr.requestFocus() }
+                            }
+                        }
+                    }
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionLeft) return@onPreviewKeyEvent false
                         // already on the way back to the list: swallow repeated LEFTs, otherwise the
@@ -239,7 +253,13 @@ fun SettingsScreen() {
                         true
                     },
                 label = "settingsPane",
-            ) { sec -> SectionContent(sec, toTop) }
+            ) { sec ->
+                // remembers the last setting focused in this section (used to put focus back after a press);
+                // rebuilt when the section is entered from the list, so that lands on the first setting
+                androidx.compose.runtime.key(toTop) {
+                    Box(Modifier.focusRequester(restoreFr).focusRestorer()) { SectionContent(sec, toTop) }
+                }
+            }
         }
     } else {
         var section by rememberSaveable { mutableStateOf<Section?>(null) }
