@@ -874,6 +874,26 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         com.israk.dhakaflix.ui.AppEvents.toast("Removed from My Library", "My Library থেইকা সরাইলাম")
     }
 
+    private val personCache = HashMap<String, List<ItemEntity>>()
+
+    /**
+     * Titles in our library that [cast] acted in (TMDB's filmography matched against what the servers have),
+     * newest first. Cast saved before person ids were kept is looked up by name.
+     */
+    suspend fun castTitles(cast: com.israk.dhakaflix.data.tmdb.TmdbCast, exceptId: String?): List<ItemEntity> = withContext(Dispatchers.IO) {
+        val key = cast.id?.toString() ?: cast.name
+        personCache[key]?.let { return@withContext it.filter { i -> i.id != exceptId } }
+        val pid = cast.id ?: runCatching { tmdb.findPerson(cast.name) }.getOrNull() ?: return@withContext emptyList()
+        val credits = runCatching { tmdb.personCredits(pid).cast }.getOrDefault(emptyList())
+        val movies = credits.filter { it.mediaType == "movie" }.map { it.id }.distinct()
+        val shows = credits.filter { it.mediaType == "tv" }.map { it.id }.distinct()
+        val found = movies.chunked(400).flatMap { db.items().cardsByTmdb(it, MediaType.MOVIE.name) } +
+            shows.chunked(400).flatMap { db.items().cardsByTmdb(it, MediaType.SERIES.name) }
+        val list = found.distinctBy { it.groupKey }.sortedByDescending { it.displayYear ?: 0 }
+        personCache[key] = list
+        list.filter { it.id != exceptId }
+    }
+
     suspend fun removeFromContinue(itemId: String): Unit = withContext(Dispatchers.IO) {
         // every copy of the title (the same film can sit in Continue Watching under two copies)
         val item = db.items().get(itemId)

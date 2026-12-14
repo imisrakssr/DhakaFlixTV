@@ -2,6 +2,7 @@ package com.israk.dhakaflix.ui.detail
 
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,6 +74,7 @@ import com.israk.dhakaflix.player.PlayerActivity
 import com.israk.dhakaflix.ui.components.AppIcons
 import com.israk.dhakaflix.ui.components.ChipRow
 import com.israk.dhakaflix.ui.components.FocusFrame
+import com.israk.dhakaflix.ui.components.PosterCard
 import com.israk.dhakaflix.ui.components.MetaLine
 import com.israk.dhakaflix.ui.components.PillButton
 import com.israk.dhakaflix.ui.components.PosterImage
@@ -99,6 +101,17 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
     val app = DhakaFlixApp.instance
     val repo = app.library
     val s = LocalStrings.current
+    val dhakaiyaUi = com.israk.dhakaflix.ui.components.isDhakaiya()
+    // cast member picked on this page, and their titles on our servers
+    var castPick by remember(id) { mutableStateOf<com.israk.dhakaflix.data.tmdb.TmdbCast?>(null) }
+    var castTitles by remember(id) { mutableStateOf<List<ItemEntity>>(emptyList()) }
+    var castLoading by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(castPick) {
+        val who = castPick ?: return@LaunchedEffect
+        castLoading = true
+        castTitles = runCatching { app.library.castTitles(who, id) }.getOrDefault(emptyList())
+        castLoading = false
+    }
     val isTv = LocalIsTv.current
     val edge = LocalEdge.current
     val ctx = LocalContext.current
@@ -376,7 +389,7 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
                 }
             }
 
-            // Cast
+            // Cast — pick someone to see their other titles that our servers have
             val cast = repo.tmdb.castFromJson(cur.castJson)
             if (cast.isNotEmpty()) {
                 item(key = "cast") {
@@ -385,16 +398,47 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
                             items(cast.size) { ci ->
                                 val p = cast[ci]
-                                Column(Modifier.width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(Modifier.size(78.dp).clip(CircleShape).background(Surface2)) {
-                                        AsyncImage(
-                                            model = TmdbImages.url(p.profilePath, "w185"), contentDescription = p.name,
-                                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                                        )
+                                val picked = castPick?.name == p.name
+                                FocusFrame(
+                                    onClick = { castPick = if (picked) null else p },
+                                    shape = RoundedCornerShape(16.dp), focusedScale = 1.05f,
+                                    modifier = Modifier.width(96.dp),
+                                ) { focused ->
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(
+                                            Modifier.size(78.dp).clip(CircleShape).background(Surface2)
+                                                .then(if (picked) Modifier.border(3.dp, LocalAccent.current, CircleShape) else Modifier),
+                                        ) {
+                                            AsyncImage(
+                                                model = TmdbImages.url(p.profilePath, "w185"), contentDescription = p.name,
+                                                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(p.name, color = if (picked) LocalAccent.current else Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        p.character?.let { Text(it, color = TextDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     }
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(p.name, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    p.character?.let { Text(it, color = TextDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                }
+                            }
+                        }
+                    }
+                }
+                castPick?.let { who ->
+                    item(key = "cast-titles") {
+                        Column {
+                            Section(if (dhakaiyaUi) "${who.name} — আমাগো সার্ভারে" else "${who.name} — on our servers")
+                            when {
+                                castLoading -> Text(if (dhakaiyaUi) "খুঁজতাছি…" else "Looking…", color = TextDim, style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(vertical = 10.dp))
+                                castTitles.isEmpty() -> Text(
+                                    if (dhakaiyaUi) "এই মানুষের আর কিছু আমাগো সার্ভারে নাই।" else "Nothing else with them on our servers.",
+                                    color = TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 10.dp),
+                                )
+                                else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                                    items(castTitles.size, key = { castTitles[it].id }) { ti ->
+                                        val m = castTitles[ti]
+                                        PosterCard(m, width = 130.dp, onClick = { onOpen(m.id) })
+                                    }
                                 }
                             }
                         }

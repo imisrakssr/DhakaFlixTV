@@ -202,6 +202,10 @@ abstract class ItemDao {
     @Query("SELECT * FROM items WHERE tmdbId = :tmdbId AND type = :type ORDER BY isPrimary DESC, uploadedAt DESC LIMIT 1")
     abstract suspend fun byTmdb(tmdbId: Int, type: String): ItemEntity?
 
+    /** The library's cards (one per title) for these TMDB ids of one type. */
+    @Query("SELECT * FROM items WHERE isPrimary = 1 AND type = :type AND tmdbId IN (:ids)")
+    abstract suspend fun cardsByTmdb(ids: List<Int>, type: String): List<ItemEntity>
+
     @Query("SELECT * FROM items WHERE id IN (:ids)")
     abstract fun observeMany(ids: List<String>): Flow<List<ItemEntity>>
 

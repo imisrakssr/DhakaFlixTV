@@ -63,6 +63,7 @@ data class TmdbGenre(val id: Int, val name: String)
 
 @Serializable
 data class TmdbCast(
+    val id: Int? = null,
     val name: String,
     val character: String? = null,
     @SerialName("profile_path") val profilePath: String? = null,
@@ -70,6 +71,22 @@ data class TmdbCast(
 
 @Serializable
 data class TmdbCredits(val cast: List<TmdbCast> = emptyList())
+
+/** One film / show a person was in ("media_type" is movie or tv). */
+@Serializable
+data class TmdbPersonCredit(
+    val id: Int,
+    @SerialName("media_type") val mediaType: String? = null,
+)
+
+@Serializable
+data class TmdbPersonCredits(val cast: List<TmdbPersonCredit> = emptyList())
+
+@Serializable
+data class TmdbPerson(val id: Int, val name: String = "")
+
+@Serializable
+data class TmdbPersonPage(val results: List<TmdbPerson> = emptyList())
 
 @Serializable
 data class TmdbDetails(
@@ -152,6 +169,17 @@ class TmdbClient(private val http: OkHttpClient, private val key: () -> String) 
 
     suspend fun details(tv: Boolean, id: Int): TmdbDetails =
         json.decodeFromString(TmdbDetails.serializer(), get(if (tv) "tv/$id" else "movie/$id", mapOf("append_to_response" to "credits")))
+
+    /** Everything a person acted in (films and shows). */
+    suspend fun personCredits(personId: Int): TmdbPersonCredits =
+        json.decodeFromString(TmdbPersonCredits.serializer(), get("person/$personId/combined_credits", emptyMap()))
+
+    /** A person's TMDB id from their name (cast saved before ids were kept). */
+    suspend fun findPerson(name: String): Int? =
+        json.decodeFromString(TmdbPersonPage.serializer(), get("search/person", mapOf("query" to name, "include_adult" to "false")))
+            .results.firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
+            ?: json.decodeFromString(TmdbPersonPage.serializer(), get("search/person", mapOf("query" to name, "include_adult" to "false")))
+                .results.firstOrNull()?.id
 
     suspend fun season(tvId: Int, season: Int, lang: String = "en-US"): TmdbSeason =
         json.decodeFromString(TmdbSeason.serializer(), get("tv/$tvId/season/$season", emptyMap(), lang))
