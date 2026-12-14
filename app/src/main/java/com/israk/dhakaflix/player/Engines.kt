@@ -352,6 +352,9 @@ class VlcEngine(ctx: Context, private val preferSubs: Boolean, private var subSc
             // VLC draws subtitles itself: size as a percentage, plus text colour (RGB)
             "--sub-text-scale=" + (subScale * 100).toInt(),
             "--freetype-color=" + (subColor and 0xFFFFFF),
+            // the same see-through dark box behind the text as ExoPlayer's subtitles (35% black)
+            "--freetype-background-color=0", "--freetype-background-opacity=90",
+            "--freetype-shadow-opacity=160",
         ),
     )
     private val mp = MediaPlayer(libVlc)
