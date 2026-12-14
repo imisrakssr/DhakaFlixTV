@@ -79,6 +79,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -191,7 +192,20 @@ fun AppRoot(onExit: () -> Unit) {
     }
 
     val top = stack.lastOrNull()
-    Box(Modifier.fillMaxSize()) {
+    // TV: if focus goes missing on its own (what it was on disappeared and nothing nearby could take it),
+    // put it back into the page on screen instead of letting Android drop it on the top menu
+    val screenFr = remember { FocusRequester() }
+    val isTvRoot = LocalIsTv.current
+    val rootScope = rememberCoroutineScope()
+    val rootHad = remember { booleanArrayOf(false) }
+    Box(Modifier.fillMaxSize().onFocusChanged { st ->
+        if (isTvRoot && rootHad[0] && !st.hasFocus && NavGate.lostByItself()) rootScope.launch {
+            delay(160)
+            if (!rootHad[0]) runCatching { screenFr.requestFocus() }
+        }
+        rootHad[0] = st.hasFocus
+    }) {
+    CompositionLocalProvider(LocalScreenFocus provides screenFr) {
     AnimatedContent(
         targetState = top?.let { it to stack.size - 1 },
         transitionSpec = {
@@ -204,9 +218,12 @@ fun AppRoot(onExit: () -> Unit) {
         } else {
             holder.SaveableStateProvider("detail:${target.first}:${target.second}") {
                 val autoPlay = target.first.startsWith("play:")
-                DetailScreen(target.first.removePrefix("play:"), onOpen = open, autoPlay = autoPlay, onBack = goBack)
+                Box(Modifier.then(if (isTvRoot) Modifier.focusRequester(screenFr).focusGroup() else Modifier)) {
+                    DetailScreen(target.first.removePrefix("play:"), onOpen = open, autoPlay = autoPlay, onBack = goBack)
+                }
             }
         }
+    }
     }
     AppToast(Modifier.align(Alignment.BottomCenter))
     if (LocalIsTv.current) Screensaver()
@@ -245,8 +262,11 @@ private fun MainScaffold(tab: Tab, currentTab: () -> Tab, onTab: (Tab) -> Unit, 
     }
     if (askExit) ExitDialog(onStay = { askExit = false }, onExit = onExit)
 
+    val screenFr = LocalScreenFocus.current
     val content: @Composable () -> Unit = {
         AnimatedContent(
+            // the page under the menu is the place focus goes back to when it gets lost
+            modifier = if (isTv && screenFr != null) Modifier.focusRequester(screenFr).focusGroup() else Modifier,
             targetState = tab,
             transitionSpec = {
                 val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
@@ -565,11 +585,22 @@ private fun Modifier.hazeSourceCompat(state: dev.chrisbanes.haze.HazeState): Mod
  * Without this, RIGHT/LEFT at the end of any row, button strip or grid line "escaped" into the menu
  * and switched tabs.
  */
+/** The current page's focus group (TV), where lost focus is put back. */
+val LocalScreenFocus = androidx.compose.runtime.staticCompositionLocalOf<FocusRequester?> { null }
+
 object NavGate {
     @Volatile var inNav = false
     @Volatile var forced = false
     /** keyCode of the last D-pad key pressed (set by MainActivity). */
     @Volatile var lastDir = 0
+    /** When the last D-pad / BACK key was pressed: focus moving right after one is the user's doing. */
+    @Volatile var lastDirAt = 0L
+    @Volatile var lastBackAt = 0L
+    /** True when focus just went missing on its own (a pressed button / card was removed), not by a key. */
+    fun lostByItself(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        return now - lastDirAt > 300 && now - lastBackAt > 500
+    }
     fun allow(leftRail: Boolean): Boolean =
         inNav || forced || lastDir == android.view.KeyEvent.KEYCODE_DPAD_UP ||
             (leftRail && lastDir == android.view.KeyEvent.KEYCODE_DPAD_LEFT)

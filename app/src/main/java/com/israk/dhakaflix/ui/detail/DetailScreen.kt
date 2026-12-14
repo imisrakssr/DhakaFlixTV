@@ -104,6 +104,9 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
     val s = LocalStrings.current
     val dhakaiyaUi = com.israk.dhakaflix.ui.components.isDhakaiya()
     // cast member picked on this page, and their titles on our servers
+    // the picked person is kept by name when another page is opened from their row, so coming BACK shows
+    // the same rows again (and the card you opened gets the focus back)
+    var castPickName by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var castPick by remember(id) { mutableStateOf<com.israk.dhakaflix.data.tmdb.TmdbCast?>(null) }
     var castTitles by remember(id) { mutableStateOf<List<ItemEntity>>(emptyList()) }
     var castLoading by remember(id) { mutableStateOf(false) }
@@ -139,9 +142,16 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
     val playFr = remember { FocusRequester() }
 
     LaunchedEffect(id) {
-        delay(80)
-        runCatching { playFr.requestFocus() }
         launch { repo.ensureDetails(id) }
+        delay(80)
+        // coming BACK to this page from a card on it (an artist's title): let that card take the focus back;
+        // Play only if it doesn't show up
+        if (com.israk.dhakaflix.ui.components.FocusMemory.restoreId != null) {
+            delay(1500)
+            if (com.israk.dhakaflix.ui.components.FocusMemory.restoreId == null) return@LaunchedEffect
+            com.israk.dhakaflix.ui.components.FocusMemory.restoreId = null
+        }
+        runCatching { playFr.requestFocus() }
     }
     LaunchedEffect(id, reload) {
         failed = false
@@ -397,11 +407,15 @@ fun DetailScreen(id: String, onOpen: (String) -> Unit, autoPlay: Boolean = false
             val cast = repo.tmdb.castFromJson(cur.castJson)
             if (cast.isNotEmpty()) {
                 item(key = "cast") {
+                    // back on this page: bring the picked person's rows back
+                    LaunchedEffect(Unit) {
+                        if (castPick == null) castPickName?.let { n -> castPick = cast.firstOrNull { it.name == n } }
+                    }
                     Box(Modifier.fullBleed(edge)) {
                         com.israk.dhakaflix.ui.components.MediaRow(s.cast, cast, key = { it.id ?: it.name }, enterAtLast = true) { p ->
                             val picked = castPick?.name == p.name
                             FocusFrame(
-                                onClick = { castPick = if (picked) null else p },
+                                onClick = { castPick = if (picked) null else p; castPickName = castPick?.name },
                                 shape = RoundedCornerShape(16.dp), focusedScale = 1.05f,
                                 modifier = Modifier.width(96.dp),
                             ) { focused ->

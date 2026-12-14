@@ -120,7 +120,9 @@ class MainActivity : ComponentActivity() {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) when (event.keyCode) {
             android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN,
             android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT ->
-                com.israk.dhakaflix.ui.NavGate.lastDir = event.keyCode
+                { com.israk.dhakaflix.ui.NavGate.lastDir = event.keyCode; com.israk.dhakaflix.ui.NavGate.lastDirAt = android.os.SystemClock.uptimeMillis() }
+            android.view.KeyEvent.KEYCODE_BACK, android.view.KeyEvent.KEYCODE_ESCAPE ->
+                com.israk.dhakaflix.ui.NavGate.lastBackAt = android.os.SystemClock.uptimeMillis()
         }
         // TV: the usual click sound on D-pad moves and OK, like the rest of Android TV (Compose doesn't play
         // it by itself). The system's own "sound effects" setting still decides whether it plays at all.

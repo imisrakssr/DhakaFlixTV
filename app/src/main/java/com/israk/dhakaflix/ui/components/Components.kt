@@ -44,6 +44,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.foundation.gestures.animateScrollBy
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,12 +101,49 @@ import java.util.Locale
 
 /** Remembers which card opened a detail page so focus can return to it (TV back navigation). */
 object FocusMemory {
-    private var id: String? = null
+    // state, so a card that's already on screen (or appears later, e.g. a row filled after loading) picks it up
+    private var id: String? by androidx.compose.runtime.mutableStateOf(null)
     private var at = 0L
     /** Only restores right after returning from a page (stale ids must never steal focus). */
     var restoreId: String?
         get() = if (android.os.SystemClock.elapsedRealtime() - at < 120_000) id else null
         set(v) { id = v; at = android.os.SystemClock.elapsedRealtime() }
+}
+
+/**
+ * TV: keeps focus in a grid when the focused card goes away (marked watched, removed from a list). Each card
+ * is a slot (group + position); the slot at the last focused position carries a requester, so after a removal
+ * the card that moved into that position gets the focus (or the last one, if it was the end).
+ */
+class FocusKeeper {
+    private var group by androidx.compose.runtime.mutableStateOf<String?>(null)
+    private var index by androidx.compose.runtime.mutableIntStateOf(0)
+    private val fr = FocusRequester()
+    private var attached = 0
+    private var had = false
+
+    @Composable
+    fun slot(g: String, i: Int, size: Int): Modifier {
+        if (!LocalIsTv.current) return Modifier
+        val target by remember(g, i, size) { androidx.compose.runtime.derivedStateOf { group == g && i == index.coerceAtMost(size - 1) } }
+        if (target) androidx.compose.runtime.DisposableEffect(Unit) { attached++; onDispose { attached-- } }
+        return Modifier
+            .then(if (target) Modifier.focusRequester(fr) else Modifier)
+            .onFocusChanged { if (it.hasFocus) { if (group != g) group = g; if (index != i) index = i } }
+    }
+
+    @Composable
+    fun guard(): Modifier {
+        if (!LocalIsTv.current) return Modifier
+        val scope = rememberCoroutineScope()
+        return Modifier.onFocusChanged { st ->
+            if (had && !st.hasFocus && com.israk.dhakaflix.ui.NavGate.lostByItself()) scope.launch {
+                delay(60)
+                if (!had && attached > 0) runCatching { fr.requestFocus() }
+            }
+            had = st.hasFocus
+        }
+    }
 }
 
 fun ItemEntity.posterUrl(): String? = TmdbImages.url(posterPath, "w342") ?: localPoster
@@ -478,6 +517,9 @@ fun <T> MediaRow(
     val enterFr = remember { FocusRequester() }
     // how many cards currently carry enterFr (0 while that card isn't on screen): only then may focus be sent to it
     val enterAttached = remember { intArrayOf(0) }
+    val rowScope = rememberCoroutineScope()
+    val tvRow = LocalIsTv.current
+    val rowFocused = remember { booleanArrayOf(false) }
     Column(modifier.fillMaxWidth()) {
         Text(
             title, Modifier.padding(start = edge, bottom = 2.dp),
@@ -488,6 +530,15 @@ fun <T> MediaRow(
         LazyRow(
             modifier = Modifier
                 .then(if (enterAtLast) Modifier.focusProperties { enter = { if (enterAttached[0] > 0) enterFr else FocusRequester.Default } }.focusGroup() else Modifier)
+                // the focused card vanished (removed from Continue Watching / the watchlist, or the row
+                // updated): focus moves to the card that took its place (or the one before it), not the top menu
+                .onFocusChanged { st ->
+                    if (tvRow && !st.hasFocus && rowFocused[0] && com.israk.dhakaflix.ui.NavGate.lostByItself()) rowScope.launch {
+                        delay(60)
+                        if (!rowFocused[0] && enterAttached[0] > 0) runCatching { enterFr.requestFocus() }
+                    }
+                    rowFocused[0] = st.hasFocus
+                }
                 .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
@@ -508,10 +559,10 @@ fun <T> MediaRow(
                 Box(
                     Modifier
                         .then(if (nav != null && isLast) Modifier.focusRequester(nav.focusRequester) else Modifier)
-                        .then(if (enterAtLast && isLast) Modifier.focusRequester(enterFr) else Modifier)
+                        .then(if (isLast) Modifier.focusRequester(enterFr) else Modifier)
                         .onFocusChanged { f -> if (f.hasFocus && lastIdx != i) lastIdx = i }
                 ) {
-                    if (enterAtLast && isLast) androidx.compose.runtime.DisposableEffect(Unit) {
+                    if (isLast) androidx.compose.runtime.DisposableEffect(Unit) {
                         enterAttached[0]++
                         onDispose { enterAttached[0]-- }
                     }

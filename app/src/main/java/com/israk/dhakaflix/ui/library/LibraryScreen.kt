@@ -118,10 +118,15 @@ fun LibraryScreen(onOpen: (String) -> Unit) {
     com.israk.dhakaflix.ui.ReportScroll { gridState.firstVisibleItemIndex > 0 }
     val entry = Modifier.entryFocus()
 
+    // TV: where focus was in the grid (shelf + position), so when a card goes away (watched, removed) focus
+    // lands on the card that took its place instead of the top menu
+    val keep = remember { com.israk.dhakaflix.ui.components.FocusKeeper() }
+
     @Composable
-    fun Card(shelf: Shelf, item: ItemEntity, focusFirst: Boolean) {
+    fun Card(shelf: Shelf, item: ItemEntity, focusFirst: Boolean, index: Int = 0, size: Int = 1) {
         val key = "${shelf.name}:${item.id}"
         val mod = Modifier.fillMaxWidth().lineEndGuard(gridState, key).then(if (focusFirst) entry else Modifier)
+            .then(keep.slot(shelf.name, index, size))
         when (shelf) {
             Shelf.CONTINUE -> PosterCard(
                 item = item, width = Dp.Unspecified, modifier = mod, menu = CardMenu.CONTINUE,
@@ -142,7 +147,7 @@ fun LibraryScreen(onOpen: (String) -> Unit) {
         LazyVerticalGrid(
             columns = app.settings.postersPerRow.collectAsState().value.let { n -> if (n > 0) GridCells.Fixed(n) else GridCells.Adaptive(cell) },
             state = gridState,
-            modifier = Modifier.fillMaxSize().dpadScrollFallback(gridState),
+            modifier = Modifier.fillMaxSize().dpadScrollFallback(gridState).then(keep.guard()),
             contentPadding = PaddingValues(start = edge, end = edge, top = LocalTopInset.current + 8.dp, bottom = 56.dp + com.israk.dhakaflix.ui.LocalBottomInset.current),
             horizontalArrangement = Arrangement.spacedBy(if (isTv) 20.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (isTv) 22.dp else 16.dp),
@@ -216,7 +221,7 @@ fun LibraryScreen(onOpen: (String) -> Unit) {
                     )
                 }
             }
-            items(wlShown.size, key = { "${Shelf.WATCHLIST.name}:${wlShown[it].id}" }) { i -> Card(Shelf.WATCHLIST, wlShown[i], false) }
+            items(wlShown.size, key = { "${Shelf.WATCHLIST.name}:${wlShown[it].id}" }) { i -> Card(Shelf.WATCHLIST, wlShown[i], false, i, wlShown.size) }
             if (wlShown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "e:wl") { EmptyLine(if (watchlist.isEmpty()) s.libraryEmpty else s.noResults) }
 
             // ---- Watched
@@ -229,7 +234,7 @@ fun LibraryScreen(onOpen: (String) -> Unit) {
                     )
                 }
             }
-            items(wShown.size, key = { "${Shelf.WATCHED.name}:${wShown[it].id}" }) { i -> Card(Shelf.WATCHED, wShown[i], false) }
+            items(wShown.size, key = { "${Shelf.WATCHED.name}:${wShown[it].id}" }) { i -> Card(Shelf.WATCHED, wShown[i], false, i, wShown.size) }
             if (wShown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }, key = "e:w") { EmptyLine(if (watched.isEmpty()) s.libraryEmpty else s.noResults) }
         }
     }
