@@ -263,8 +263,8 @@ class PlayerController(
         val go: () -> Unit = {
             when {
                 mode == PlayerActivity.MODE_START || resumable == null -> start(0)
-                mode == PlayerActivity.MODE_RESUME -> start(resumable)
-                else -> { engine?.pause(); resumeAsk = resumable }
+                // no "Resume or start over?" question: a saved position always resumes
+                else -> start(resumable)
             }
         }
         // Which server? Look for the other copies first; ask when there is a choice.
