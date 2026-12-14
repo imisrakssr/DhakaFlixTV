@@ -71,40 +71,7 @@ object Updater {
         lastCheck = System.currentTimeMillis()
         if (!quiet) _state.value = State.Checking
         app.appScope.launch(Dispatchers.IO) {
-            val result = runCatching {
-                // a build can be for phones only or TV only, so take the newest release that has this device's APK
-                val req = Request.Builder().url(LATEST.substringBeforeLast("/latest") + "?per_page=15")
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "DhakaFlixTV/${BuildConfig.VERSION_NAME}")
-                    .build()
-                val body = app.http.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) throw java.io.IOException("GitHub HTTP ${r.code}")
-                    r.body?.string().orEmpty()
-                }
-                val suffix = abiSuffix(app)
-                fun assetOf(o: JsonObject) = (o["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }
-                    ?.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull?.endsWith(suffix) == true }
-                val releases = (json.parseToJsonElement(body) as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-                    .filter { it["draft"]?.jsonPrimitive?.contentOrNull != "true" && it["prerelease"]?.jsonPrimitive?.contentOrNull != "true" }
-                val o = releases.firstOrNull { assetOf(it) != null } ?: throw java.io.IOException("No release found")
-                val tag = o["tag_name"]?.jsonPrimitive?.contentOrNull ?: throw java.io.IOException("No release found")
-                val code = 0
-                if (compareVersions(tag.removePrefix("v"), BuildConfig.VERSION_NAME) <= 0) return@runCatching State.UpToDate
-                val asset = assetOf(o)!!
-                // notes: everything for this device since the installed version (skipped other-device releases too)
-                val notes = releases.takeWhile { r ->
-                    compareVersions(r["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty().removePrefix("v"), BuildConfig.VERSION_NAME) > 0
-                }.filter { assetOf(it) != null }
-                    .joinToString("\n") { cleanNotes(it["body"]?.jsonPrimitive?.contentOrNull.orEmpty()) }
-                State.Available(
-                    Release(
-                        version = tag.removePrefix("v"), code = code,
-                        notes = notes,
-                        apkUrl = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: throw java.io.IOException("No download link"),
-                        size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
-                    )
-                )
-            }.getOrElse { State.Failed(it.message ?: it.toString()) }
+            val result = runCatching { fetchNewest() }.getOrElse { State.Failed(it.message ?: it.toString()) }
             when (result) {
                 is State.Available -> _available.value = result.release
                 State.UpToDate -> _available.value = null
@@ -113,6 +80,48 @@ object Updater {
             // a silent check only changes what's shown when it found something
             if (!quiet || result is State.Available) _state.value = result
         }
+    }
+
+    /**
+     * The newest release for this device (TV armv7 / phone arm64), always the newest full APK — never an
+     * in-between version, however many versions behind the installed one is. Releases are compared by version
+     * number, not by GitHub's list order.
+     */
+    private fun fetchNewest(): State {
+            // a build can be for phones only or TV only, so take the newest release that has this device's APK
+            val req = Request.Builder().url(LATEST.substringBeforeLast("/latest") + "?per_page=15")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "DhakaFlixTV/${BuildConfig.VERSION_NAME}")
+                .build()
+            val body = app.http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw java.io.IOException("GitHub HTTP ${r.code}")
+                r.body?.string().orEmpty()
+            }
+            val suffix = abiSuffix(app)
+            fun assetOf(o: JsonObject) = (o["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+                ?.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull?.endsWith(suffix) == true }
+            val releases = (json.parseToJsonElement(body) as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+                .filter { it["draft"]?.jsonPrimitive?.contentOrNull != "true" && it["prerelease"]?.jsonPrimitive?.contentOrNull != "true" }
+            val o = releases.filter { assetOf(it) != null }
+                .maxWithOrNull { a, b -> compareVersions(a["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty().removePrefix("v"), b["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty().removePrefix("v")) }
+                ?: throw java.io.IOException("No release found")
+            val tag = o["tag_name"]?.jsonPrimitive?.contentOrNull ?: throw java.io.IOException("No release found")
+            val code = 0
+            if (compareVersions(tag.removePrefix("v"), BuildConfig.VERSION_NAME) <= 0) return State.UpToDate
+            val asset = assetOf(o)!!
+            // notes: everything for this device since the installed version (skipped other-device releases too)
+            val notes = releases.filter { r ->
+                compareVersions(r["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty().removePrefix("v"), BuildConfig.VERSION_NAME) > 0
+            }.filter { assetOf(it) != null }
+                .joinToString("\n") { cleanNotes(it["body"]?.jsonPrimitive?.contentOrNull.orEmpty()) }
+            return State.Available(
+                Release(
+                    version = tag.removePrefix("v"), code = code,
+                    notes = notes,
+                    apkUrl = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: throw java.io.IOException("No download link"),
+                    size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
+                )
+            )
     }
 
     /** Notes of the installed version's release (the "Release notes" button); null until loaded. */
@@ -180,11 +189,15 @@ object Updater {
         return false
     }
 
-    fun downloadAndInstall(release: Release) {
+    fun downloadAndInstall(given: Release) {
         if (_state.value is State.Downloading) return
-        if (!canInstall()) { _state.value = State.NeedsPermission(release); return }
-        _state.value = State.Downloading(release, 0f)
+        if (!canInstall()) { _state.value = State.NeedsPermission(given); return }
+        _state.value = State.Downloading(given, 0f)
         app.appScope.launch(Dispatchers.IO) {
+            // a newer version may have come out since the last check: always install the newest one
+            val release = (runCatching { fetchNewest() }.getOrNull() as? State.Available)?.release
+                ?.takeIf { compareVersions(it.version, given.version) > 0 } ?: given
+            if (release !== given) { _available.value = release; _state.value = State.Downloading(release, 0f) }
             runCatching {
                 val file = File(app.cacheDir, "update.apk")
                 val client = app.http.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
