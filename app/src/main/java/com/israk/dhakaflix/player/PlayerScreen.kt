@@ -425,6 +425,9 @@ private fun Controls(c: PlayerController, visible: Boolean) {
     // the bar button a panel was opened from: focus goes back to it when the panel closes
     val barFrs = remember { HashMap<String, FocusRequester>() }
     var opener by remember { mutableStateOf<String?>(null) }
+    // controls opened fresh (OK / a key while they were hidden): always start on play/pause;
+    // the opener is only for coming back from a panel
+    LaunchedEffect(c.controlsVisible) { if (!c.controlsVisible) opener = null }
 
     @Composable
     fun BarButton(key: String, icon: ImageVector, label: String, onClick: () -> Unit) {
@@ -648,6 +651,7 @@ private fun SidePanel(c: PlayerController) {
         PlayerController.Panel.SUB_COLOR -> s.subtitleColor
         PlayerController.Panel.SLEEP -> s.sleepTimer
         PlayerController.Panel.SERVER -> serverLabel()
+        PlayerController.Panel.BOOST -> if (com.israk.dhakaflix.ui.components.isDhakaiya()) "আওয়াজ বাড়া" else "Volume boost"
     }
     val tvPanel = LocalIsTv.current
     val maxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .78f).dp
@@ -676,7 +680,20 @@ private fun SidePanel(c: PlayerController) {
                     val list = c.subtitleOptions()
                     listOf(Opt(null, s.off, list.none { it.selected })) + list.map { Opt(it.id, it.label, it.selected) }
                 }
-                OptionList(opts) { id -> c.selectSubtitle(id) }
+                // under the tracks: this subtitle's timing, size and colour
+                val extras = listOf(
+                    Opt("__sync", s.subtitleSync + "  (" + String.format(Locale.US, "%+.1fs", c.subDelay / 1000.0) + ")", false, chevron = true),
+                    Opt("__size", s.subtitleSize + "  (" + listOf(s.sizeSmall, s.sizeMedium, s.sizeLarge, "XL")[c.subSize.coerceIn(0, 3)] + ")", false, chevron = true),
+                    Opt("__color", s.subtitleColor + "  (" + com.israk.dhakaflix.data.AppSettings.SUB_COLORS[c.subColor.coerceIn(0, 3)].second + ")", false, chevron = true),
+                )
+                OptionList(opts + extras) { id ->
+                    when (id) {
+                        "__sync" -> c.panel = PlayerController.Panel.SYNC
+                        "__size" -> c.panel = PlayerController.Panel.SUB_SIZE
+                        "__color" -> c.panel = PlayerController.Panel.SUB_COLOR
+                        else -> c.selectSubtitle(id)
+                    }
+                }
             }
             PlayerController.Panel.SPEED -> {
                 val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -687,8 +704,11 @@ private fun SidePanel(c: PlayerController) {
             PlayerController.Panel.ASPECT -> OptionList(
                 listOf(s.fit, s.zoom, s.stretch).mapIndexed { i, l -> Opt(i.toString(), l, i == c.scaleMode) }
             ) { id -> id?.toIntOrNull()?.let { c.setScale(it) } }
-            PlayerController.Panel.SYNC -> SyncPanel(c.subDelay, { c.shiftSubtitles(it) }, if (c.subtitleDelayAvailable) null else s.syncOnlyExternal)
-            PlayerController.Panel.AUDIO_SYNC -> SyncPanel(c.audioDelay, { c.shiftAudio(it) }, null)
+            PlayerController.Panel.SYNC -> SyncPanel(c.subDelay, 100, { c.shiftSubtitles(it) }, { c.setSubtitleDelayMs(it) }, if (c.subtitleDelayAvailable) null else s.syncOnlyExternal)
+            PlayerController.Panel.AUDIO_SYNC -> SyncPanel(c.audioDelay, 50, { c.shiftAudio(it) }, { c.setAudioDelayMs(it) }, null)
+            PlayerController.Panel.BOOST -> OptionList(
+                listOf(0, 3, 6, 9).map { Opt("$it", if (it == 0) s.off else "+$it dB", it == c.volumeBoost) }
+            ) { id -> id?.toIntOrNull()?.let { c.setBoost(it) } }
             PlayerController.Panel.SLEEP -> OptionList(
                 listOf(
                     Opt("0", s.off, c.sleepAt == 0L && !c.sleepEndOfEpisode),
@@ -715,16 +735,15 @@ private fun SidePanel(c: PlayerController) {
                 val autoSkip by com.israk.dhakaflix.DhakaFlixApp.instance.settings.autoSkipIntro.collectAsState()
                 OptionList(
                 listOf(
-                    Opt("sync", s.subtitleSync + "  (" + String.format(Locale.US, "%+.1fs", c.subDelay / 1000.0) + ")", false, chevron = true),
-                    Opt("subsize", s.subtitleSize + "  (" + listOf(s.sizeSmall, s.sizeMedium, s.sizeLarge, "XL")[c.subSize.coerceIn(0, 3)] + ")", false, chevron = true),
-                    Opt("subcolor", s.subtitleColor + "  (" + com.israk.dhakaflix.data.AppSettings.SUB_COLORS[c.subColor.coerceIn(0, 3)].second + ")", false, chevron = true),
                     Opt("async", s.audioSync + "  (" + String.format(Locale.US, "%+.2fs", c.audioDelay / 1000.0) + ")", false, chevron = true),
+                    Opt("boost", (if (com.israk.dhakaflix.ui.components.isDhakaiya()) "আওয়াজ বাড়া" else "Volume boost") + "  (" + (if (c.volumeBoost == 0) s.off else "+${c.volumeBoost} dB") + ")", false, chevron = true),
                     Opt("night", s.nightMode + "  ·  " + s.nightModeHint, c.nightMode),
                     Opt("autoskip", s.autoSkipIntro, autoSkip),
                     Opt("vlc", s.openInVlc, false),
-                )
+                ), focusFirst = true,
             ) { id ->
                 when (id) {
+                    "boost" -> c.panel = PlayerController.Panel.BOOST
                     "sync" -> c.panel = PlayerController.Panel.SYNC
                     "async" -> c.panel = PlayerController.Panel.AUDIO_SYNC
                     "subsize" -> c.panel = PlayerController.Panel.SUB_SIZE
@@ -747,9 +766,10 @@ private fun SidePanel(c: PlayerController) {
 private data class Opt(val id: String?, val label: String, val selected: Boolean, val chevron: Boolean = false)
 
 @Composable
-private fun OptionList(options: List<Opt>, onPick: (String?) -> Unit) {
+private fun OptionList(options: List<Opt>, focusFirst: Boolean = false, onPick: (String?) -> Unit) {
     val first = remember { FocusRequester() }
-    val focusIdx = options.indexOfFirst { it.selected }.takeIf { it >= 0 } ?: 0
+    // a choice list starts on the current choice; a menu (Options) always starts at its top
+    val focusIdx = if (focusFirst) 0 else options.indexOfFirst { it.selected }.takeIf { it >= 0 } ?: 0
     LaunchedEffect(options.size) { delay(80); runCatching { first.requestFocus() } }
     if (options.isEmpty()) {
         Text("—", color = TextDim)
@@ -775,27 +795,76 @@ private fun OptionList(options: List<Opt>, onPick: (String?) -> Unit) {
 }
 
 @Composable
-private fun SyncPanel(valueMs: Long, shift: (Long?) -> Unit, note: String?) {
+private fun SyncPanel(valueMs: Long, stepMs: Long, shift: (Long?) -> Unit, set: (Long) -> Unit, note: String?) {
+    val dhk = com.israk.dhakaflix.ui.components.isDhakaiya()
+    var typing by remember { mutableStateOf(false) }
+    if (typing) {
+        SyncKeypad(valueMs) { ms -> if (ms != null) set(ms); typing = false }
+        return
+    }
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(80); runCatching { fr.requestFocus() } }
+    Text(if (dhk) "+ = পরে   ·   − = আগে" else "+ = later   ·   − = earlier", color = TextDim, style = MaterialTheme.typography.bodySmall)
+    Spacer(Modifier.height(12.dp))
+    // [ + ] [ value ] [ − ]: the value in the middle, OK on it puts it back to 0
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PadKey("+", Modifier.weight(1f)) { shift(stepMs) }
+        PadKey(String.format(Locale.US, "%+.2f s", valueMs / 1000.0), Modifier.weight(1.7f), fr) { shift(null) }
+        PadKey("−", Modifier.weight(1f)) { shift(-stepMs) }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(if (dhk) "মাঝেরটায় OK = আবার ০" else "OK on the middle = back to 0", color = TextDim, style = MaterialTheme.typography.labelSmall)
+    Spacer(Modifier.height(12.dp))
+    PadKey(if (dhk) "নিজে লিখো…" else "Type a value…", Modifier.fillMaxWidth()) { typing = true }
+    if (note != null) {
+        Spacer(Modifier.height(12.dp))
+        Text(note, color = TextDim, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Numbers only, with ± and a dot: seconds, e.g. −1.5. ⌫ on an empty value goes back without changing it. */
+@Composable
+private fun SyncKeypad(startMs: Long, onDone: (Long?) -> Unit) {
+    val dhk = com.israk.dhakaflix.ui.components.isDhakaiya()
+    var text by remember { mutableStateOf("") }
+    var neg by remember { mutableStateOf(startMs < 0) }
     val fr = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(80); runCatching { fr.requestFocus() } }
     Text(
-        String.format(Locale.US, "%+.2f s", valueMs / 1000.0),
-        style = MaterialTheme.typography.displaySmall, color = Color.White, fontWeight = FontWeight.Bold,
+        (if (neg) "−" else "+") + text.ifEmpty { "0" } + " s",
+        style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = FontWeight.Bold,
     )
-    Spacer(Modifier.height(6.dp))
-    Text("+ = later   ·   − = earlier", color = TextDim, style = MaterialTheme.typography.bodySmall)
-    Spacer(Modifier.height(18.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PillButton("−0.5", compact = true, onClick = { shift(-500) })
-        PillButton("−0.05", compact = true, focusRequester = fr, onClick = { shift(-50) })
-        PillButton("+0.05", compact = true, onClick = { shift(50) })
-        PillButton("+0.5", compact = true, onClick = { shift(500) })
-    }
+    Text(if (dhk) "সেকেন্ডে, যেমন 1.5" else "In seconds, e.g. 1.5", color = TextDim, style = MaterialTheme.typography.labelSmall)
     Spacer(Modifier.height(10.dp))
-    PillButton("0", icon = Icons.Filled.Refresh, compact = true, onClick = { shift(null) })
-    if (note != null) {
-        Spacer(Modifier.height(16.dp))
-        Text(note, color = TextDim, style = MaterialTheme.typography.bodySmall)
+    val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("±", "0", "."), listOf("⌫", "OK"))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        rows.forEach { r ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                r.forEach { k ->
+                    PadKey(k, Modifier.weight(1f), if (k == "OK") fr else null, height = 40) {
+                        when (k) {
+                            "±" -> neg = !neg
+                            "." -> if ('.' !in text && text.length < 5) text = text.ifEmpty { "0" } + "."
+                            "⌫" -> if (text.isEmpty()) onDone(null) else text = text.dropLast(1)
+                            "OK" -> onDone(text.toDoubleOrNull()?.let { Math.round((if (neg) -it else it) * 1000) } ?: 0L)
+                            else -> if (text.length < 5) text += k
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PadKey(label: String, modifier: Modifier, fr: FocusRequester? = null, height: Int = 48, onClick: () -> Unit) {
+    FocusFrame(onClick = onClick, focusedScale = 1.05f, shape = RoundedCornerShape(14.dp), focusRequester = fr, modifier = modifier) { focused ->
+        Box(
+            Modifier.fillMaxWidth().height(height.dp).background(if (focused) Color.White else Color.White.copy(alpha = .08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, color = if (focused) Color.Black else Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
     }
 }
 

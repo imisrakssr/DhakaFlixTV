@@ -388,6 +388,14 @@ class VlcEngine(ctx: Context, private val preferSubs: Boolean, private var subSc
         ),
     )
     private val mp = MediaPlayer(libVlc)
+    // the --gain above is fixed for this engine; a later change (player Options) goes through VLC's volume
+    // (100 = as is, up to 200 = +6 dB more)
+    private val startBoost = boostDb
+    private var volume = 100
+    override fun setVolumeBoost(db: Int) {
+        volume = (100 * Math.pow(10.0, (db - startBoost) / 20.0)).toInt().coerceIn(0, 200)
+        runCatching { mp.volume = volume }
+    }
     private var layout: VLCVideoLayout? = null
     private var buffering = false
     private var released = false
@@ -400,6 +408,7 @@ class VlcEngine(ctx: Context, private val preferSubs: Boolean, private var subSc
                     MediaPlayer.Event.EncounteredError -> listener?.onError("VLC could not play this file")
                     MediaPlayer.Event.Buffering -> { buffering = event.buffering < 100f; listener?.onStateChanged() }
                     MediaPlayer.Event.Playing, MediaPlayer.Event.Paused, MediaPlayer.Event.ESAdded -> {
+                        if (event.type == MediaPlayer.Event.Playing && volume != 100) runCatching { mp.volume = volume }
                         buffering = false; listener?.onStateChanged()
                     }
                     else -> Unit

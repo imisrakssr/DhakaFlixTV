@@ -27,7 +27,7 @@ class PlayerController(
     private val startMode: String,
 ) : EngineListener {
 
-    enum class Panel { AUDIO, SUBS, SYNC, AUDIO_SYNC, SPEED, ASPECT, OPTIONS, SUB_SIZE, SUB_COLOR, SLEEP, SERVER }
+    enum class Panel { AUDIO, SUBS, SYNC, AUDIO_SYNC, SPEED, ASPECT, OPTIONS, SUB_SIZE, SUB_COLOR, SLEEP, SERVER, BOOST }
 
     val playlist = mutableStateListOf<PlayItem>().apply { addAll(initialPlaylist) }
 
@@ -157,6 +157,14 @@ class PlayerController(
 
     // ---- skip intro (learned per series from the user's own fast-forward)
     private val introStore = settings.store("intro_memory")
+    /** Files last played in the other player than the one set in Settings (e.g. LibVLC after ExoPlayer failed). */
+    private val engineStore = settings.store("engine_memory")
+    private fun defaultKind() = if (settings.engine.value == "vlc") EngineKind.VLC else EngineKind.EXO
+    private fun rememberEngine() {
+        val url = current.url
+        if (kind == defaultKind()) engineStore.edit().remove(url).apply()
+        else engineStore.edit().putString(url, if (kind == EngineKind.VLC) "vlc" else "exo").apply()
+    }
     var introWindow by mutableStateOf<Pair<Long, Long>?>(null)
         private set
     private var introSkipped = false
@@ -247,6 +255,13 @@ class PlayerController(
         tracksRestored = false
         pauseInfo = false
         introSkipped = false
+        // a file last played in a particular player opens in that one again; others keep this session's
+        // player (the Settings one at first, or the one switched to for an earlier episode)
+        kind = when (engineStore.getString(playlist[i].url, null)) {
+            "vlc" -> EngineKind.VLC
+            "exo" -> EngineKind.EXO
+            else -> kind
+        }
         introWindow = introStore.getString(playlist[i].itemId, null)?.split(',')
             ?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
         loadMeta(playlist[i])
@@ -366,6 +381,7 @@ class PlayerController(
 
     private fun start(pos: Long) {
         pendingStart = pos
+        rememberEngine()
         val e = engine
         if (e == null || e.kind != kind) recreateEngine() else loadInto(e)
     }
@@ -392,14 +408,14 @@ class PlayerController(
         subSize = i; settings.setSubSize(i)
         engine?.setSubtitleStyle(subScale, subColorArgb)
         if (kind == EngineKind.VLC) toast = tr("VLC: from the next video", "VLC: পরের ভিডিও থেইকা")
-        panel = Panel.OPTIONS
+        panel = Panel.SUBS
     }
 
     fun setSubtitleColor(i: Int) {
         subColor = i; settings.setSubColor(i)
         engine?.setSubtitleStyle(subScale, subColorArgb)
         if (kind == EngineKind.VLC) toast = tr("VLC: from the next video", "VLC: পরের ভিডিও থেইকা")
-        panel = Panel.OPTIONS
+        panel = Panel.SUBS
     }
 
     /** Called by the AndroidView factory whenever [viewGeneration] changes. */
@@ -872,6 +888,23 @@ class PlayerController(
         interaction++
     }
 
+    /** Set the delay outright (typed in the sync panel). */
+    fun setSubtitleDelayMs(ms: Long) { shiftSubtitles(null); shiftSubtitles(ms) }
+    fun setAudioDelayMs(ms: Long) {
+        audioDelay = ms.coerceIn(-3_000, 3_000)
+        engine?.setAudioDelay(audioDelay)
+        settings.setAudioDelay(audioDelay)
+        interaction++
+    }
+
+    var volumeBoost by mutableIntStateOf(settings.volumeBoost.value)
+        private set
+    fun setBoost(db: Int) {
+        volumeBoost = db; settings.setVolumeBoost(db)
+        engine?.setVolumeBoost(db)
+        panel = Panel.OPTIONS
+    }
+
     fun shiftAudio(deltaMs: Long?) {
         audioDelay = if (deltaMs == null) com.israk.dhakaflix.data.AppSettings.DEFAULT_AUDIO_DELAY else (audioDelay + deltaMs).coerceIn(-3_000, 3_000)
         engine?.setAudioDelay(audioDelay)
@@ -934,7 +967,11 @@ class PlayerController(
             serverAsk -> activity.finish()
             pauseInfo -> { pauseInfo = false; showControls() }
             exitAsk -> exitAsk = false
-            panel != null -> panel = PlayerController.Panel.OPTIONS.takeIf { panel in setOf(Panel.SYNC, Panel.AUDIO_SYNC, Panel.SUB_SIZE, Panel.SUB_COLOR) }
+            panel != null -> panel = when (panel) {
+                Panel.SYNC, Panel.SUB_SIZE, Panel.SUB_COLOR -> Panel.SUBS
+                Panel.AUDIO_SYNC, Panel.BOOST -> Panel.OPTIONS
+                else -> null
+            }
             resumeAsk != null -> activity.finish()
             error != null -> { save(); activity.finish() }
             // no "exit?" question: BACK twice within 2 s leaves (the first one says so and hides the controls)
