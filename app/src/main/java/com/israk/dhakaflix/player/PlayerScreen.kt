@@ -841,7 +841,7 @@ private fun SyncKeypad(startMs: Long, onDone: (Long?) -> Unit) {
         rows.forEach { r ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 r.forEach { k ->
-                    PadKey(k, Modifier.weight(1f), if (k == "OK") fr else null, height = 40) {
+                    PadKey(k, Modifier.weight(1f), if (k == "OK") fr else null, keyH = 40) {
                         when (k) {
                             "±" -> neg = !neg
                             "." -> if ('.' !in text && text.length < 5) text = text.ifEmpty { "0" } + "."
@@ -857,10 +857,10 @@ private fun SyncKeypad(startMs: Long, onDone: (Long?) -> Unit) {
 }
 
 @Composable
-private fun PadKey(label: String, modifier: Modifier, fr: FocusRequester? = null, height: Int = 48, onClick: () -> Unit) {
+private fun PadKey(label: String, modifier: Modifier, fr: FocusRequester? = null, keyH: Int = 48, onClick: () -> Unit) {
     FocusFrame(onClick = onClick, focusedScale = 1.05f, shape = RoundedCornerShape(14.dp), focusRequester = fr, modifier = modifier) { focused ->
         Box(
-            Modifier.fillMaxWidth().height(height.dp).background(if (focused) Color.White else Color.White.copy(alpha = .08f)),
+            Modifier.fillMaxWidth().height(keyH.dp).background(if (focused) Color.White else Color.White.copy(alpha = .08f)),
             contentAlignment = Alignment.Center,
         ) {
             Text(label, color = if (focused) Color.Black else Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
