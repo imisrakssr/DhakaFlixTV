@@ -385,8 +385,8 @@ class PlayerController(
 
     private fun createEngine(): VideoEngine =
         (if (kind == EngineKind.EXO) ExoEngine(activity, settings.subsDefault.value)
-        else VlcEngine(activity, settings.subsDefault.value, subScale, subColorArgb))
-            .also { it.listener = this; it.setAudioDelay(audioDelay); it.setSubtitleStyle(subScale, subColorArgb); it.setNightMode(nightMode) }
+        else VlcEngine(activity, settings.subsDefault.value, subScale, subColorArgb, settings.volumeBoost.value))
+            .also { it.listener = this; it.setAudioDelay(audioDelay); it.setSubtitleStyle(subScale, subColorArgb); it.setNightMode(nightMode); it.setVolumeBoost(settings.volumeBoost.value) }
 
     fun setSubtitleSize(i: Int) {
         subSize = i; settings.setSubSize(i)

@@ -178,6 +178,11 @@ class AppSettings(ctx: Context) {
     val defaultAspect: StateFlow<Int> = _defaultAspect
     fun setDefaultAspect(v: Int) { _defaultAspect.value = v; prefs.edit().putInt("default_aspect", v).apply() }
 
+    /** Extra loudness for films (they're mixed far quieter than YouTube): 0 off, 3 / 6 / 9 dB. */
+    private val _volumeBoost = MutableStateFlow(prefs.getInt("volume_boost", 6))
+    val volumeBoost: StateFlow<Int> = _volumeBoost
+    fun setVolumeBoost(v: Int) { _volumeBoost.value = v; prefs.edit().putInt("volume_boost", v).apply() }
+
     /** Audio language picked automatically when a file has several ("" = the file's own default). */
     private val _audioLang = MutableStateFlow(prefs.getString("audio_lang", "hi") ?: "hi")
     val audioLang: StateFlow<String> = _audioLang

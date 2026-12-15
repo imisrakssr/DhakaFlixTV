@@ -758,6 +758,14 @@ private fun PlayerCard() {
                 PillButton(l, onClick = { st.setDefaultAspect(i) }, selected = aspect == i, compact = true)
             }
         }
+        val boost by st.volumeBoost.collectAsState()
+        Spacer(Modifier.height(10.dp))
+        Label(if (bnUi) "আওয়াজ বাড়া (মুভির শব্দ কম থাকে)" else "Volume boost (films are mixed quieter)")
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0, 3, 6, 9).forEach { db ->
+                PillButton(if (db == 0) s.off else "+$db dB", onClick = { st.setVolumeBoost(db) }, selected = boost == db, compact = true)
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Label(if (bnUi) "অডিওর ভাষা (থাকলে)" else "Audio language (when available)")
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

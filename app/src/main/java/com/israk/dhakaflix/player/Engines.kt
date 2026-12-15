@@ -72,6 +72,8 @@ interface VideoEngine {
     fun setSubtitleStyle(scale: Float, color: Int)
     /** Night mode: compress loud peaks and lift quiet dialogue. */
     fun setNightMode(on: Boolean)
+    /** Louder sound: films are mixed much quieter than YouTube (0 = off, else +dB). */
+    fun setVolumeBoost(db: Int) {}
     val supportsSubtitleDelay: Boolean
     fun setSubtitleDelay(ms: Long)
     fun setSpeed(speed: Float)
@@ -173,7 +175,7 @@ class ExoEngine(private val ctx: Context, preferSubs: Boolean) : VideoEngine {
             override fun onPlayerError(error: PlaybackException) {
                 listener?.onError("${error.errorCodeName}: ${error.message ?: ""}")
             }
-            override fun onAudioSessionIdChanged(audioSessionId: Int) { session = audioSessionId; applyNight() }
+            override fun onAudioSessionIdChanged(audioSessionId: Int) { session = audioSessionId; applyNight(); applyBoost() }
             override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                 // text subtitles go to our own overlay (so size/colour always apply);
                 // only picture subtitles (PGS/VobSub) are left to Exo's own view
@@ -192,6 +194,21 @@ class ExoEngine(private val ctx: Context, preferSubs: Boolean) : VideoEngine {
     private var dynamics: android.media.audiofx.DynamicsProcessing? = null
 
     override fun setNightMode(on: Boolean) { night = on; applyNight() }
+
+    private var boostDb = 0
+    private var loud: android.media.audiofx.LoudnessEnhancer? = null
+    override fun setVolumeBoost(db: Int) { boostDb = db; applyBoost() }
+
+    /** Android's own loudness effect: raises the level and holds the peaks back, so loud scenes don't crackle. */
+    private fun applyBoost() {
+        runCatching { loud?.release() }
+        loud = null
+        val sid = if (session != 0) session else runCatching { player.audioSessionId }.getOrDefault(0)
+        if (boostDb <= 0 || sid == 0) return
+        loud = runCatching {
+            android.media.audiofx.LoudnessEnhancer(sid).apply { setTargetGain(boostDb * 100); enabled = true }
+        }.getOrNull()
+    }
 
     private fun applyNight() {
         runCatching { dynamics?.release() }
@@ -348,6 +365,7 @@ class ExoEngine(private val ctx: Context, preferSubs: Boolean) : VideoEngine {
     override fun release() {
         listener = null
         runCatching { dynamics?.release() }
+        runCatching { loud?.release() }
         view?.player = null
         player.release()
     }
@@ -355,7 +373,7 @@ class ExoEngine(private val ctx: Context, preferSubs: Boolean) : VideoEngine {
 
 // ---------------------------------------------------------------- LibVLC
 
-class VlcEngine(ctx: Context, private val preferSubs: Boolean, private var subScale: Float = 1f, subColor: Int = Color.WHITE) : VideoEngine {
+class VlcEngine(ctx: Context, private val preferSubs: Boolean, private var subScale: Float = 1f, subColor: Int = Color.WHITE, boostDb: Int = 0) : VideoEngine {
     override val kind = EngineKind.VLC
     override var listener: EngineListener? = null
     private val libVlc = LibVLC(
@@ -365,6 +383,8 @@ class VlcEngine(ctx: Context, private val preferSubs: Boolean, private var subSc
             // VLC draws subtitles itself: size as a percentage, plus text colour (RGB)
             "--sub-text-scale=" + (subScale * 100).toInt(),
             "--freetype-color=" + (subColor and 0xFFFFFF),
+            // louder sound (Settings → Player → Volume boost): +dB as VLC's linear gain
+            "--gain=" + String.format(java.util.Locale.US, "%.2f", Math.pow(10.0, boostDb / 20.0)),
         ),
     )
     private val mp = MediaPlayer(libVlc)
