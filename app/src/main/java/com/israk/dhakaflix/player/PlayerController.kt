@@ -596,8 +596,14 @@ class PlayerController(
         seekJob?.cancel()
         seekJob = scope.launch {
             delay(350)
-            engine?.seekTo(seekTarget)
-            learnIntro(seekOrigin, seekTarget)
+            val target = seekTarget
+            val e2 = engine ?: return@launch
+            // ExoPlayer can't jump inside some MKVs (no usable index yet / at all): then it restarts the
+            // film from the beginning. Play that film in LibVLC from the wanted spot instead.
+            if (kind == EngineKind.EXO && !e2.seekable && target > 0) { exoCantSeek(target); return@launch }
+            e2.seekTo(target)
+            learnIntro(seekOrigin, target)
+            if (kind == EngineKind.EXO && target > 60_000L) watchSeek(target)
         }
         if (!controlsVisible) {
             seekFlashDelta = if (now - seekFlashAt < 1500) seekFlashDelta + delta else delta
@@ -606,6 +612,36 @@ class PlayerController(
         // with the overlay open, keep it open while seeking; from the remote with it closed, only the small
         // bottom seek bar shows
         if (reveal || controlsVisible) showControls()
+    }
+
+    /**
+     * After a long jump in ExoPlayer: if playback ended up back near the start, give the file's index a
+     * moment and try once more; if it lands at the start again, switch this film to LibVLC at that spot.
+     */
+    private suspend fun watchSeek(target: Long) {
+        fun backAtStart(): Boolean {
+            val p = engine?.position ?: return false
+            return p < minOf(45_000L, target / 3) && target - p > 30_000L
+        }
+        delay(2_500)
+        if (kind != EngineKind.EXO || seekTarget != target || !backAtStart()) return
+        // wait (up to 4 s) for buffering to settle — the index at the end of the file is read by now
+        var waited = 0
+        while (engine?.isBuffering == true && waited < 4_000) { delay(200); waited += 200 }
+        if (kind != EngineKind.EXO || seekTarget != target) return
+        engine?.seekTo(target)
+        delay(2_500)
+        if (kind != EngineKind.EXO || seekTarget != target || !backAtStart()) return
+        exoCantSeek(target)
+    }
+
+    private fun exoCantSeek(target: Long) {
+        save()
+        kind = EngineKind.VLC
+        error = null
+        toast = tr("ExoPlayer couldn't jump in this file — playing it in LibVLC", "এই ফাইলে ExoPlayer লাফাইতে পারে না — LibVLC দিয়া চালাইতাছি")
+        clearOwnSubs()
+        start(target)
     }
 
     /** A 30 s – 3 min jump forward in the first 10 minutes of an episode is almost always "skip the intro". */

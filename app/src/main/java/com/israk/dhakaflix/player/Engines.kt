@@ -59,6 +59,8 @@ interface VideoEngine {
     val duration: Long
     /** How far ahead the stream is already loaded (for the grey "buffered" part of the seek bar). */
     val bufferedPosition: Long get() = position
+    /** False when the player can't jump inside this file (e.g. an MKV with no usable index). */
+    val seekable: Boolean get() = true
     fun seekTo(ms: Long)
     fun audioTracks(): List<TrackOption>
     fun selectAudio(id: String)
@@ -252,6 +254,7 @@ class ExoEngine(private val ctx: Context, preferSubs: Boolean) : VideoEngine {
     override val isBuffering get() = player.playbackState == Player.STATE_BUFFERING
     override val position get() = player.currentPosition
     override val bufferedPosition get() = player.bufferedPosition
+    override val seekable get() = player.playbackState == Player.STATE_IDLE || player.isCurrentMediaItemSeekable
     override val duration get() = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
     override fun seekTo(ms: Long) {
         // never let "+10s" snap back to an earlier keyframe (or "-10s" forward)
