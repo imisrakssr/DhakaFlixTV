@@ -132,6 +132,7 @@ class PlayerController(
         triedFallback = false
         clearOwnSubs()
         subsChecked = false
+        audioChecked = false
         tracksRestored = false
         toast = alt?.let { "${it.server} · ${it.label}" } ?: com.israk.dhakaflix.data.AltServers.serverOf(current.url)
         start(pos)
@@ -242,6 +243,7 @@ class PlayerController(
     private suspend fun prepare(i: Int, mode: String) {
         index = i
         subsChecked = false
+        audioChecked = false
         tracksRestored = false
         pauseInfo = false
         introSkipped = false
@@ -417,7 +419,8 @@ class PlayerController(
         val fileSubs = if (alt != null) emptyList() else item.subs
         val engineSubs = if (e.kind == EngineKind.VLC) fileSubs else fileSubs.filterNot { SubtitleParser.isOwnRendered(it) }
         val mem = TrackMemory.forFile(item.url) ?: TrackMemory.forTitle(item.itemId)
-        mem?.aspect?.let { scaleMode = it }
+        // picture size: what was picked for this title, else the default from Settings (zoom unless changed)
+        scaleMode = mem?.aspect ?: settings.defaultAspect.value
         e.load(alt?.url ?: item.url, startAt, engineSubs)
         buffering = true
         // the controls stay hidden while the title opens (poster + breathing logo); a key press or a
@@ -427,7 +430,7 @@ class PlayerController(
             delay(1500)
             engine?.let {
                 if (speed != 1f) it.setSpeed(speed)
-                if (scaleMode != 0) it.setScale(scaleMode)
+                it.setScale(scaleMode)
                 if (it.supportsSubtitleDelay && subDelay != 0L) it.setSubtitleDelay(subDelay)
                 if (audioDelay != 0L) it.setAudioDelay(audioDelay)
             }
@@ -463,6 +466,33 @@ class PlayerController(
         }
     }
 
+    private var audioChecked = false
+
+    /**
+     * Audio language from Settings (Hindi unless changed): when a file has more than one audio track and none
+     * was picked for this title before, switch to that language if the file has it. Both players.
+     */
+    private fun ensureDefaultAudio(e: VideoEngine) {
+        audioChecked = true
+        val lang = settings.audioLang.value
+        if (lang.isEmpty()) return
+        val mem = TrackMemory.forFile(current.url) ?: TrackMemory.forTitle(current.itemId)
+        if (mem?.audioId != null) return
+        val tracks = e.audioTracks()
+        if (tracks.size < 2) return
+        val names = when (lang) {
+            "hi" -> listOf("hindi", "hin", "हिन्दी", "हिंदी")
+            "en" -> listOf("english", "eng")
+            "bn" -> listOf("bangla", "bengali", "ben", "বাংলা")
+            else -> listOf(lang)
+        }
+        val want = tracks.firstOrNull { t ->
+            val l = t.label.lowercase()
+            names.any { n -> Regex("(^|[^a-z])" + Regex.escape(n) + "([^a-z]|$)").containsMatchIn(l) }
+        } ?: return
+        if (!want.selected) e.selectAudio(want.id)
+    }
+
     /** Re-apply the audio / subtitle remembered for this file (or title). */
     private fun restoreTracks(e: VideoEngine) {
         tracksRestored = true
@@ -491,6 +521,7 @@ class PlayerController(
         duration = e.duration
         if (!tracksRestored && duration > 0 && position > 1000) restoreTracks(e)
         if (!subsChecked && duration > 0 && position > 1500) ensureDefaultSubs(e)
+        if (!audioChecked && duration > 0 && position > 1200) ensureDefaultAudio(e)
         isPlaying = e.isPlaying
         buffering = e.isBuffering
         buffered = e.bufferedPosition.coerceAtLeast(position)

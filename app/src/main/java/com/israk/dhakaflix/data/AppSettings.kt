@@ -172,6 +172,17 @@ class AppSettings(ctx: Context) {
     val autoNext: StateFlow<Boolean> = _autoNext
     fun setAutoNext(v: Boolean) { _autoNext.value = v; prefs.edit().putBoolean("auto_next", v).apply() }
 
+    /** Picture size every video starts with: 0 fit, 1 zoom (fill the screen), 2 stretch. A size picked for a
+     *  title in the player is still remembered for that title. */
+    private val _defaultAspect = MutableStateFlow(prefs.getInt("default_aspect", 1))
+    val defaultAspect: StateFlow<Int> = _defaultAspect
+    fun setDefaultAspect(v: Int) { _defaultAspect.value = v; prefs.edit().putInt("default_aspect", v).apply() }
+
+    /** Audio language picked automatically when a file has several ("" = the file's own default). */
+    private val _audioLang = MutableStateFlow(prefs.getString("audio_lang", "hi") ?: "hi")
+    val audioLang: StateFlow<String> = _audioLang
+    fun setAudioLang(v: String) { _audioLang.value = v; prefs.edit().putString("audio_lang", v).apply() }
+
     private val _subsDefault = MutableStateFlow(prefs.getBoolean("subs_default", true))
     val subsDefault: StateFlow<Boolean> = _subsDefault
     fun setSubsDefault(v: Boolean) { _subsDefault.value = v; prefs.edit().putBoolean("subs_default", v).apply() }

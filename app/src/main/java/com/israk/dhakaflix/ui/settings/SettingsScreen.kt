@@ -748,6 +748,23 @@ private fun PlayerCard() {
         ToggleRow(s.nightMode, subtitle = s.nightModeHint, checked = night, onToggle = { st.setNightMode(!night) })
         ToggleRow(s.autoPlayNext, checked = autoNext, onToggle = { st.setAutoNext(!autoNext) })
         ToggleRow(s.subtitlesByDefault, checked = subsDefault, onToggle = { st.setSubsDefault(!subsDefault) })
+        val bnUi = com.israk.dhakaflix.ui.components.isDhakaiya()
+        val aspect by st.defaultAspect.collectAsState()
+        val audioLang by st.audioLang.collectAsState()
+        Spacer(Modifier.height(10.dp))
+        Label(if (bnUi) "ছবির সাইজ (শুরুতে)" else "Picture size (default)")
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(s.fit, s.zoom, s.stretch).forEachIndexed { i, l ->
+                PillButton(l, onClick = { st.setDefaultAspect(i) }, selected = aspect == i, compact = true)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Label(if (bnUi) "অডিওর ভাষা (থাকলে)" else "Audio language (when available)")
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("hi" to "Hindi", "en" to "English", "bn" to (if (bnUi) "বাংলা" else "Bangla"), "" to (if (bnUi) "ফাইলের নিজেরটা" else "File's default")).forEach { (k, l) ->
+                PillButton(l, onClick = { st.setAudioLang(k) }, selected = audioLang == k, compact = true)
+            }
+        }
     }
 }
 
