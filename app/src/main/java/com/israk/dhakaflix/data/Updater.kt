@@ -87,7 +87,57 @@ object Updater {
      * in-between version, however many versions behind the installed one is. Releases are compared by version
      * number, not by GitHub's list order.
      */
-    private fun fetchNewest(): State {
+    private fun fetchNewest(): State =
+        try { fetchNewestApi() } catch (e: java.io.IOException) {
+            // GitHub's API allows only 60 questions an hour per internet address, and Bangladeshi ISPs share one
+            // address among many homes (403 / 429). The plain releases feed and download links have no such limit.
+            if (e.message?.let { "403" in it || "429" in it } == true) fetchNewestFeed() else throw e
+        }
+
+    private const val REPO = "https://github.com/imisrakssr/DhakaFlixTV"
+
+    /** The releases feed (github.com, not the API): tags + notes, then a HEAD on this device's APK link. */
+    private fun fetchNewestFeed(): State {
+        val ua = "DhakaFlixTV/${BuildConfig.VERSION_NAME}"
+        val feed = app.http.newCall(Request.Builder().url("$REPO/releases.atom").header("User-Agent", ua).build()).execute().use { r ->
+            if (!r.isSuccessful) throw java.io.IOException("GitHub HTTP ${r.code}")
+            r.body?.string().orEmpty()
+        }
+        val entries = feed.split("<entry>").drop(1).mapNotNull { e ->
+            val v = Regex("/releases/tag/v([0-9.]+)").find(e)?.groupValues?.get(1) ?: return@mapNotNull null
+            val html = Regex("<content[^>]*>([\\s\\S]*?)</content>").find(e)?.groupValues?.get(1).orEmpty()
+            v to htmlToText(html)
+        }.distinctBy { it.first }.sortedWith { a, b -> compareVersions(b.first, a.first) }
+        if (entries.isEmpty()) throw java.io.IOException("No release found")
+        val newer = entries.filter { compareVersions(it.first, BuildConfig.VERSION_NAME) > 0 }
+        if (newer.isEmpty()) return State.UpToDate
+        val suffix = abiSuffix(app)
+        val head = app.http.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        fun apkOf(v: String): String? {
+            val url = "$REPO/releases/download/v$v/DhakaFlixTV-v$v$suffix"
+            val ok = runCatching {
+                head.newCall(Request.Builder().url(url).head().header("User-Agent", ua).build()).execute().use { it.code in 200..399 }
+            }.getOrDefault(false)
+            return url.takeIf { ok }
+        }
+        // newest first: the first one that has this device's APK (other-device-only releases are skipped)
+        var pick: Pair<String, String>? = null
+        for ((v, _) in newer) { val u = apkOf(v); if (u != null) { pick = v to u; break } }
+        val (version, url) = pick ?: return State.UpToDate
+        val notes = newer.filter { compareVersions(it.first, version) <= 0 }.joinToString("\n") { cleanNotes(it.second) }
+        return State.Available(Release(version = version, code = 0, notes = notes, apkUrl = url, size = 0L))
+    }
+
+    /** The feed's escaped HTML notes → plain lines, list items as "• ". */
+    private fun htmlToText(escaped: String): String {
+        val h = escaped.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+        return h.replace(Regex("<li[^>]*>"), "\n• ").replace(Regex("<(br|/p|/h\\d|/li|/ul)[^>]*>"), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
+            .lines().map { it.trimEnd() }.filter { it.isNotBlank() }.joinToString("\n")
+    }
+
+    private fun fetchNewestApi(): State {
             // a build can be for phones only or TV only, so take the newest release that has this device's APK
             val req = Request.Builder().url(LATEST.substringBeforeLast("/latest") + "?per_page=15")
                 .header("Accept", "application/vnd.github+json")
@@ -144,6 +194,17 @@ object Updater {
                 }
                 val o = json.parseToJsonElement(body) as JsonObject
                 cleanNotes(o["body"]?.jsonPrimitive?.contentOrNull.orEmpty()).ifBlank { "—" }
+            }.recoverCatching { e ->
+                // API limit reached: the same notes from the releases feed
+                if (e.message?.let { "403" in it || "429" in it } != true) throw e
+                val feed = app.http.newCall(Request.Builder().url("$REPO/releases.atom")
+                    .header("User-Agent", "DhakaFlixTV/${BuildConfig.VERSION_NAME}").build()).execute().use { r ->
+                    if (!r.isSuccessful) throw java.io.IOException("GitHub HTTP ${r.code}")
+                    r.body?.string().orEmpty()
+                }
+                val e2 = feed.split("<entry>").drop(1).firstOrNull { "/releases/tag/v${BuildConfig.VERSION_NAME}\"" in it }
+                    ?: throw java.io.IOException("No notes")
+                cleanNotes(htmlToText(Regex("<content[^>]*>([\\s\\S]*?)</content>").find(e2)?.groupValues?.get(1).orEmpty())).ifBlank { "—" }
             }.getOrElse { "⚠ " + (it.message ?: it.toString()) }
             _notesLoading.value = false
         }
