@@ -204,7 +204,7 @@ fun PlayerScreen(c: PlayerController) {
             visible = c.panel != null,
             enter = if (tvUi) fadeIn(tween(OVERLAY_IN)) + slideInHorizontally(tween(OVERLAY_IN)) { it / 8 } else slideInHorizontally { it } + fadeIn(),
             exit = if (tvUi) fadeOut(tween(OVERLAY_OUT)) else slideOutHorizontally { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.CenterEnd),
+            modifier = Modifier.align(Alignment.BottomEnd),
         ) { SidePanel(c) }
 
         if (c.serverAsk) ServerPrompt(c)
@@ -422,6 +422,15 @@ private fun Controls(c: PlayerController, visible: Boolean) {
     val s = LocalStrings.current
     val isTv = LocalIsTv.current
     val playFr = remember { FocusRequester() }
+    // the bar button a panel was opened from: focus goes back to it when the panel closes
+    val barFrs = remember { HashMap<String, FocusRequester>() }
+    var opener by remember { mutableStateOf<String?>(null) }
+
+    @Composable
+    fun BarButton(key: String, icon: ImageVector, label: String, onClick: () -> Unit) {
+        val fr = barFrs.getOrPut(key) { FocusRequester() }
+        ControlButton(icon, label, fr) { opener = key; onClick() }
+    }
     val item = c.current
     val fm = androidx.compose.ui.platform.LocalFocusManager.current
 
@@ -489,7 +498,13 @@ private fun Controls(c: PlayerController, visible: Boolean) {
             exit = if (isTv) fadeOut(tween(OVERLAY_OUT)) else slideOutVertically { it } + fadeOut(),
         ) {
         // (re)focus play/pause whenever the bottom bar appears or a side panel closes
-        LaunchedEffect(c.panel) { if (c.panel == null) { delay(60); runCatching { playFr.requestFocus() } } }
+        LaunchedEffect(c.panel) {
+            if (c.panel == null) {
+                delay(60)
+                val back = opener?.let { barFrs[it] }
+                if (back == null || !runCatching { back.requestFocus() }.getOrDefault(false)) runCatching { playFr.requestFocus() }
+            }
+        }
         Column(
             Modifier.fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .8f))))
@@ -503,18 +518,15 @@ private fun Controls(c: PlayerController, visible: Boolean) {
                 Text("-" + fmtTime((c.duration - c.position).coerceAtLeast(0)), color = TextDim, style = MaterialTheme.typography.labelLarge)
             }
             Spacer(Modifier.height(14.dp))
+            // one balanced bar: what you watch with on the left (tracks, speed, picture), play in the middle,
+            // where / how it plays on the right (server, player, sleep, more)
             Box(Modifier.fillMaxWidth()) {
-                // left: tracks
                 Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ControlButton(AppIcons.Subtitles, s.subtitles) { c.panel = PlayerController.Panel.SUBS }
-                    ControlButton(AppIcons.Audio, s.audio) { c.panel = PlayerController.Panel.AUDIO }
-                    // phone: aspect right on the controls (Fit → Zoom → Stretch)
-                    if (!isTv) ControlButton(AppIcons.Aspect, s.aspect) { c.panel = PlayerController.Panel.ASPECT }
-                    if (c.altCopies.isNotEmpty() || c.altPlaying != null) {
-                        ControlButton(AppIcons.Server, serverLabel()) { c.panel = PlayerController.Panel.SERVER }
-                    }
+                    BarButton("subs", AppIcons.Subtitles, s.subtitles) { c.panel = PlayerController.Panel.SUBS }
+                    BarButton("audio", AppIcons.Audio, s.audio) { c.panel = PlayerController.Panel.AUDIO }
+                    BarButton("speed", AppIcons.Speed, s.speed + " · ${c.speed}x") { c.panel = PlayerController.Panel.SPEED }
+                    BarButton("aspect", AppIcons.Aspect, s.aspect) { c.panel = PlayerController.Panel.ASPECT }
                 }
-                // centre: transport
                 Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     ControlButton(AppIcons.Rewind, null) { c.seekBy(-10_000) }
                     PillButton(
@@ -523,15 +535,19 @@ private fun Controls(c: PlayerController, visible: Boolean) {
                     )
                     ControlButton(AppIcons.Forward, null) { c.seekBy(10_000) }
                 }
-                // right: next episode + options
-                Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (c.hasNext) {
                         PillButton(
                             c.nextItem?.subtitle?.let { "${s.nextEpisode} · $it" } ?: s.nextEpisode,
                             icon = AppIcons.SkipNext, compact = true, onClick = { c.next() },
                         )
                     }
-                    ControlButton(Icons.Filled.MoreVert, s.options) { c.panel = PlayerController.Panel.OPTIONS }
+                    if (c.altCopies.isNotEmpty() || c.altPlaying != null) {
+                        BarButton("server", AppIcons.Server, serverLabel()) { c.panel = PlayerController.Panel.SERVER }
+                    }
+                    BarButton("engine", AppIcons.SwitchPlayer, if (c.kind == EngineKind.EXO) "ExoPlayer → LibVLC" else "LibVLC → ExoPlayer") { c.switchEngine() }
+                    BarButton("sleep", AppIcons.Timer, s.sleepTimer) { c.panel = PlayerController.Panel.SLEEP }
+                    BarButton("more", Icons.Filled.MoreVert, s.options) { c.panel = PlayerController.Panel.OPTIONS }
                 }
             }
         }
@@ -541,10 +557,10 @@ private fun Controls(c: PlayerController, visible: Boolean) {
 
 /** Icon button that reveals its label while focused (keeps the bar clean on TV). */
 @Composable
-private fun ControlButton(icon: ImageVector, label: String?, onClick: () -> Unit) {
+private fun ControlButton(icon: ImageVector, label: String?, fr: FocusRequester? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Box(Modifier.onFocusChanged { focused = it.hasFocus }) {
-        PillButton(if (focused && label != null) label else "", icon = icon, compact = true, onClick = onClick)
+        PillButton(if (focused && label != null) label else "", icon = icon, compact = true, focusRequester = fr, onClick = onClick)
     }
 }
 
@@ -633,12 +649,20 @@ private fun SidePanel(c: PlayerController) {
         PlayerController.Panel.SLEEP -> s.sleepTimer
         PlayerController.Panel.SERVER -> serverLabel()
     }
+    val tvPanel = LocalIsTv.current
+    val maxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .78f).dp
+    // only as tall as its options, sitting at the bottom right (above nothing, never stretched to the top)
     Column(
-        Modifier.padding(16.dp).width(360.dp).fillMaxHeight()
+        Modifier.padding(16.dp).width(360.dp).heightIn(max = maxH)
             // taps on the panel's own background stay inside (only taps outside it close it)
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-            .glass(RoundedCornerShape(24.dp), tint = .10f)
-            .background(Color.Black.copy(alpha = .55f))
+            .then(
+                if (tvPanel) Modifier.glass(RoundedCornerShape(24.dp), tint = .10f).background(Color.Black.copy(alpha = .55f))
+                // phone: clearer glass — a lighter tint, a bright top rim, the film shows through
+                else Modifier.clip(RoundedCornerShape(26.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0x5A1C1F26), Color(0x701C1F26))))
+                    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .45f), Color.White.copy(alpha = .08f))), RoundedCornerShape(26.dp))
+            )
             .padding(24.dp)
     ) {
         Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
@@ -695,19 +719,10 @@ private fun SidePanel(c: PlayerController) {
                     Opt("subsize", s.subtitleSize + "  (" + listOf(s.sizeSmall, s.sizeMedium, s.sizeLarge, "XL")[c.subSize.coerceIn(0, 3)] + ")", false, chevron = true),
                     Opt("subcolor", s.subtitleColor + "  (" + com.israk.dhakaflix.data.AppSettings.SUB_COLORS[c.subColor.coerceIn(0, 3)].second + ")", false, chevron = true),
                     Opt("async", s.audioSync + "  (" + String.format(Locale.US, "%+.2fs", c.audioDelay / 1000.0) + ")", false, chevron = true),
-                    Opt("speed", s.speed + "  (" + c.speed + "x)", false, chevron = true),
-                    Opt("aspect", s.aspect, false, chevron = true),
-                    Opt("server", serverLabel() + "  (" + (c.altPlaying?.server ?: com.israk.dhakaflix.data.AltServers.serverOf(c.current.url)) + ")", false, chevron = true),
-                    Opt("engine", s.switchEngine + "  (" + (if (c.kind == EngineKind.EXO) "ExoPlayer" else "LibVLC") + ")", false),
                     Opt("night", s.nightMode + "  ·  " + s.nightModeHint, c.nightMode),
                     Opt("autoskip", s.autoSkipIntro, autoSkip),
-                    Opt("sleep", s.sleepTimer + "  (" + when {
-                        c.sleepEndOfEpisode -> s.endOfEpisode
-                        c.sleepAt > 0 -> s.sleepIn.format(s.minutesShort.format(((c.sleepAt - SystemClock.elapsedRealtime()) / 60_000L + 1).toInt()))
-                        else -> s.off
-                    } + ")", false, chevron = true),
                     Opt("vlc", s.openInVlc, false),
-                ).filter { LocalIsTv.current || it.id != "aspect" } // phone: aspect has its own button on the controls
+                )
             ) { id ->
                 when (id) {
                     "sync" -> c.panel = PlayerController.Panel.SYNC

@@ -934,7 +934,7 @@ class PlayerController(
             serverAsk -> activity.finish()
             pauseInfo -> { pauseInfo = false; showControls() }
             exitAsk -> exitAsk = false
-            panel != null -> panel = PlayerController.Panel.OPTIONS.takeIf { panel in setOf(Panel.SYNC, Panel.AUDIO_SYNC, Panel.SPEED, Panel.ASPECT, Panel.SUB_SIZE, Panel.SUB_COLOR, Panel.SLEEP, Panel.SERVER) }
+            panel != null -> panel = PlayerController.Panel.OPTIONS.takeIf { panel in setOf(Panel.SYNC, Panel.AUDIO_SYNC, Panel.SUB_SIZE, Panel.SUB_COLOR) }
             resumeAsk != null -> activity.finish()
             error != null -> { save(); activity.finish() }
             // no "exit?" question: BACK twice within 2 s leaves (the first one says so and hides the controls)
