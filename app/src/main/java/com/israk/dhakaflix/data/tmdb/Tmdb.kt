@@ -106,7 +106,56 @@ data class TmdbDetails(
     @SerialName("release_date") val releaseDate: String? = null,
     @SerialName("first_air_date") val firstAirDate: String? = null,
     val credits: TmdbCredits? = null,
+    @SerialName("watch/providers") val watchProviders: TmdbWatch? = null,
 )
+
+@Serializable
+data class TmdbWatch(val results: Map<String, TmdbWatchRegion> = emptyMap())
+
+@Serializable
+data class TmdbWatchRegion(val flatrate: List<TmdbProvider> = emptyList())
+
+@Serializable
+data class TmdbProvider(@SerialName("provider_name") val name: String = "")
+
+/** Streaming platforms shown in the Movies / Series "Platform" filter. */
+object Platforms {
+    /** key to label, in the order shown */
+    val ALL = listOf(
+        "netflix" to "Netflix", "prime" to "Prime Video", "disney" to "Disney+", "hotstar" to "JioHotstar",
+        "apple" to "Apple TV+", "max" to "HBO Max", "hulu" to "Hulu", "paramount" to "Paramount+",
+        "peacock" to "Peacock", "zee5" to "ZEE5", "sonyliv" to "Sony LIV", "hoichoi" to "hoichoi",
+        "chorki" to "Chorki", "crunchyroll" to "Crunchyroll",
+    )
+
+    private fun keyOf(providerName: String): String? {
+        val n = providerName.lowercase()
+        return when {
+            "netflix" in n -> "netflix"
+            "prime video" in n -> "prime"
+            "hotstar" in n || "jiocinema" in n -> "hotstar"
+            "disney" in n -> "disney"
+            "apple tv" in n -> "apple"
+            n == "max" || "hbo" in n -> "max"
+            "hulu" in n -> "hulu"
+            "paramount" in n -> "paramount"
+            "peacock" in n -> "peacock"
+            "zee5" in n -> "zee5"
+            "sony liv" in n || "sonyliv" in n -> "sonyliv"
+            "hoichoi" in n -> "hoichoi"
+            "chorki" in n -> "chorki"
+            "crunchyroll" in n -> "crunchyroll"
+            else -> null
+        }
+    }
+
+    /** Subscription platforms in the regions that matter here (US has the fullest data, then India, UK, BD). */
+    fun encode(w: TmdbWatch?): String {
+        val keys = listOf("US", "IN", "GB", "BD").flatMap { w?.results?.get(it)?.flatrate.orEmpty() }
+            .mapNotNull { keyOf(it.name) }.distinct()
+        return if (keys.isEmpty()) "" else keys.joinToString("|", "|", "|")
+    }
+}
 
 @Serializable
 data class TmdbEpisode(
@@ -168,7 +217,10 @@ class TmdbClient(private val http: OkHttpClient, private val key: () -> String) 
     }
 
     suspend fun details(tv: Boolean, id: Int): TmdbDetails =
-        json.decodeFromString(TmdbDetails.serializer(), get(if (tv) "tv/$id" else "movie/$id", mapOf("append_to_response" to "credits")))
+        json.decodeFromString(TmdbDetails.serializer(), get(if (tv) "tv/$id" else "movie/$id", mapOf("append_to_response" to "credits,watch/providers")))
+
+    suspend fun watchProviders(tv: Boolean, id: Int): TmdbWatch =
+        json.decodeFromString(TmdbWatch.serializer(), get(if (tv) "tv/$id/watch/providers" else "movie/$id/watch/providers", emptyMap()))
 
     /** Everything a person acted in (films and shows). */
     suspend fun personCredits(personId: Int): TmdbPersonCredits =

@@ -83,6 +83,8 @@ data class BrowseFilter(
     val category: String? = null,
     val year: Int? = null,
     val sort: SortMode = SortMode.LATEST,
+    /** Streaming platform key (Platforms), e.g. "netflix". */
+    val platform: String? = null,
 )
 
 class LibraryRepository(private val app: DhakaFlixApp) {
@@ -451,7 +453,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         if (enrichJob?.isActive == true || !tmdb.hasKey) return
         enrichJob = scope.launch(app.background) {
             _enriching.value = true
-            try { enrichLoop(); fillLanguages() } finally { _enriching.value = false }
+            try { enrichLoop(); fillLanguages(); fillProviders() } finally { _enriching.value = false }
             startPosterScan()
         }
     }
@@ -634,6 +636,32 @@ class LibraryRepository(private val app: DhakaFlixApp) {
         }
     }
 
+    /**
+     * Which streaming platforms each title is on (the Platform filter). Newest first, a few a second, written a
+     * batch at a time so the TV stays smooth; titles already looked up are never asked again.
+     */
+    private suspend fun fillProviders() {
+        val gap = if (app.lowEnd) 400L else 200L
+        while (true) {
+            val batch = db.items().needingProviders(20)
+            if (batch.isEmpty()) break
+            val out = ArrayList<Triple<Int, String, String>>()
+            for (it in batch) {
+                val r = runCatching { tmdb.watchProviders(it.isSeries, it.tmdbId!!) }
+                if (r.isSuccess) out += Triple(it.tmdbId!!, it.type, com.israk.dhakaflix.data.tmdb.Platforms.encode(r.getOrNull()))
+                delay(gap)
+            }
+            if (out.isEmpty()) break // TMDB unreachable: try again next time
+            db.items().setProviders(out)
+        }
+    }
+
+    suspend fun platformsFor(type: MediaType): List<String> = withContext(Dispatchers.IO) {
+        val have = HashSet<String>()
+        db.items().providersOf(type.name).forEach { p -> p.split('|').forEach { if (it.isNotBlank()) have += it } }
+        com.israk.dhakaflix.data.tmdb.Platforms.ALL.map { it.first }.filter { it in have }
+    }
+
     private fun pickBest(results: List<TmdbResult>, title: String, year: Int?): TmdbResult? {
         if (results.isEmpty()) return null
         val nt = NameParser.norm(NameParser.searchQuery(title))
@@ -670,6 +698,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
                 posterPath = d.posterPath, backdropPath = d.backdropPath,
             )
             d.originalLanguage?.takeIf { it.isNotBlank() }?.let { db.items().setLang(id, it) }
+            d.watchProviders?.let { db.items().setProvidersFor(tmdbId, item.type, com.israk.dhakaflix.data.tmdb.Platforms.encode(it)) }
         }.onFailure { Log.w(TAG, "details failed", it) }
         Unit
     }
@@ -989,6 +1018,7 @@ class LibraryRepository(private val app: DhakaFlixApp) {
             where += cond; args.addAll(a)
         }
         f.year?.let { where += "COALESCE(year, releaseYear) = ?"; args += it }
+        f.platform?.let { where += "providers LIKE ?"; args += "%|$it|%" }
         val order = when (f.sort) {
             SortMode.LATEST -> "uploadedAt DESC"
             SortMode.YEAR -> "COALESCE(year, releaseYear, 0) DESC, uploadedAt DESC"

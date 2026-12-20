@@ -61,6 +61,8 @@ data class ItemEntity(
     @ColumnInfo(defaultValue = "0") val posterChecked: Boolean = false,
     /** TMDB original language ("en", "hi", "ko" …): sorts series into categories by language, not by folder. */
     val lang: String? = null,
+    /** Streaming platforms it's on ("|netflix|prime|"), "" = none found, null = not looked up yet. */
+    val providers: String? = null,
 ) {
     @get:Ignore val isSeries: Boolean get() = type == "SERIES"
     @get:Ignore val displayTitle: String get() = tmdbTitle ?: title
@@ -231,6 +233,22 @@ abstract class ItemDao {
 
     @Query("UPDATE items SET lang = :lang WHERE id = :id")
     abstract suspend fun setLang(id: String, lang: String?)
+
+    /** Shown titles whose streaming platforms aren't known yet (newest first). */
+    @Query("SELECT * FROM items WHERE isPrimary = 1 AND providers IS NULL AND tmdbId IS NOT NULL AND metaState IN (1, 3) ORDER BY uploadedAt DESC LIMIT :limit")
+    abstract suspend fun needingProviders(limit: Int): List<ItemEntity>
+
+    @Query("UPDATE items SET providers = :p WHERE tmdbId = :tmdbId AND type = :type")
+    abstract suspend fun setProvidersFor(tmdbId: Int, type: String, p: String)
+
+    /** One write for a whole batch, so the screens re-read once, not twenty times. */
+    @Transaction
+    open suspend fun setProviders(list: List<Triple<Int, String, String>>) {
+        list.forEach { (id, type, p) -> setProvidersFor(id, type, p) }
+    }
+
+    @Query("SELECT providers FROM items WHERE isPrimary = 1 AND type = :type AND providers LIKE '|%' ")
+    abstract suspend fun providersOf(type: String): List<String>
 
     /** Matched series still missing their language (filled from TMDB details, a few at a time). */
     @Query("SELECT * FROM items WHERE lang IS NULL AND tmdbId IS NOT NULL AND metaState IN (1, 3) AND type = 'SERIES' LIMIT :limit")
@@ -450,7 +468,7 @@ interface ProgressDao {
 
 @Database(
     entities = [ItemEntity::class, DirCacheEntity::class, UserStateEntity::class, ProgressEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -462,12 +480,18 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun create(ctx: Context): AppDatabase =
             Room.databaseBuilder(ctx, AppDatabase::class.java, "dhakaflix.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 // Room drops to TRUNCATE journaling on low-RAM devices (the 1 GB Mi TV Stick), where one long
                 // write (library update, TMDB matching) blocks every read and the home page hangs on loading.
                 // WAL lets the screens keep reading while the background work writes.
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                 .build()
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE items ADD COLUMN providers TEXT")
+            }
+        }
 
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {

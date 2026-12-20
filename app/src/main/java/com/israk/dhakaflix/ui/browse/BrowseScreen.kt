@@ -128,8 +128,12 @@ fun BrowseScreen(type: MediaType, onOpen: (String) -> Unit) {
     var genre by rememberSaveable { mutableStateOf<String?>(null) }
     var sourceId by rememberSaveable { mutableStateOf<String?>(null) } // category key
     var year by rememberSaveable { mutableStateOf<Int?>(null) }
+    var platform by rememberSaveable { mutableStateOf<String?>(null) }
+    // only platforms this tab has titles on (fills in as they're looked up in the background)
+    var platforms by remember(type) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(type) { platforms = runCatching { app.library.platformsFor(type) }.getOrDefault(emptyList()) }
 
-    val filter = BrowseFilter(type = type, genre = genre, category = sourceId, year = year, sort = sort)
+    val filter = BrowseFilter(type = type, genre = genre, category = sourceId, year = year, sort = sort, platform = platform)
     val items = rememberBrowsePager(filter).collectAsLazyPagingItems()
 
     val specs = buildList {
@@ -137,8 +141,18 @@ fun BrowseScreen(type: MediaType, onOpen: (String) -> Unit) {
         if (categories.size > 1) add(FilterSpec(s.category, listOf<Pair<String?, String>>(null to s.allCategories) + categories.map { it.key to it.label(dhk) }, sourceId) { sourceId = it })
         add(FilterSpec(s.genre, listOf<Pair<String?, String>>(null to s.allGenres) + ALL_GENRES.map { it to it }, genre) { genre = it })
         add(FilterSpec(s.year, listOf<Pair<String?, String>>(null to s.anyYear) + years.map { it.toString() to it.toString() }, year?.toString()) { year = it?.toInt() })
+        val shownPlatforms = (platforms + listOfNotNull(platform)).distinct()
+        if (shownPlatforms.isNotEmpty()) {
+            val label = com.israk.dhakaflix.data.tmdb.Platforms.ALL.toMap()
+            add(FilterSpec(
+                if (dhk) "প্ল্যাটফর্ম" else "Platform",
+                listOf<Pair<String?, String>>(null to (if (dhk) "সব প্ল্যাটফর্ম" else "All platforms")) +
+                    com.israk.dhakaflix.data.tmdb.Platforms.ALL.map { it.first }.filter { it in shownPlatforms }.map { it to (label[it] ?: it) },
+                platform,
+            ) { platform = it })
+        }
     }
-    val anyFilter = genre != null || sourceId != null || year != null
+    val anyFilter = genre != null || sourceId != null || year != null || platform != null
 
     PosterGrid(items, onOpen, emptyText = s.noResults) {
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -146,7 +160,7 @@ fun BrowseScreen(type: MediaType, onOpen: (String) -> Unit) {
                 Text(if (type == MediaType.MOVIE) s.movies else s.series, style = MaterialTheme.typography.headlineMedium, color = Color.White)
                 FilterBar(
                     specs,
-                    onClear = if (anyFilter) ({ genre = null; sourceId = null; year = null }) else null,
+                    onClear = if (anyFilter) ({ genre = null; sourceId = null; year = null; platform = null }) else null,
                     firstModifier = Modifier.entryFocus(),
                 )
             }
