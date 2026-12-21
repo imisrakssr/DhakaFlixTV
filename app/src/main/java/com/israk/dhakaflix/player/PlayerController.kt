@@ -623,11 +623,15 @@ class PlayerController(
         if (repeat > 0 && now - lastStep < 130) return
         lastStep = now
         val held = now - runStart
+        // speeds up sooner than before, and the top speed fits the film: about a 3% jump per step
+        // (a 2-hour film crosses ~30 minutes a second), never less than 2 minutes, never more than 4
+        val top = (duration * 3 / 100).coerceIn(120_000L, 240_000L)
         val step = when {
-            held < 1_500 -> 10_000L
-            held < 3_500 -> 30_000L
-            held < 6_000 -> 60_000L
-            else -> 180_000L
+            held < 700 -> 10_000L
+            held < 1_700 -> 30_000L
+            held < 3_000 -> 60_000L
+            held < 4_500 -> 120_000L
+            else -> top
         }
         seekBy(dir * step, reveal)
     }
