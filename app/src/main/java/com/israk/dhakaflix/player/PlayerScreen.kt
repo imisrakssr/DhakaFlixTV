@@ -348,6 +348,17 @@ private fun LoadingCover(c: PlayerController) {
             contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
         )
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .68f)))
+        val dhk = com.israk.dhakaflix.ui.components.isDhakaiya()
+        val at = c.startingAt
+        // under the logo: where it starts — "Resuming from 1:02:15…" or "Starting…"
+        val line = if (at > 5_000) {
+            val tm = fmtTime(at).let { if (dhk) com.israk.dhakaflix.ui.components.Bangla.digits(it) else it }
+            if (dhk) "$tm থেইকা চালু হইতাছে…" else "Resuming from $tm…"
+        } else if (dhk) "শুরু হইতাছে…" else "Starting…"
+        Text(
+            line, color = Color.White.copy(alpha = .8f), style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.align(Alignment.Center).padding(top = 190.dp),
+        )
         Box(
             Modifier.align(Alignment.Center).graphicsLayer {
                 val s = .95f + .07f * k

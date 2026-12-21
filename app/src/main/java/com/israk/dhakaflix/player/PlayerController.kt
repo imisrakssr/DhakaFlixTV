@@ -379,8 +379,13 @@ class PlayerController(
         start(if (resume) p else 0L)
     }
 
+    /** Where the loading cover says playback starts (0 = from the beginning). */
+    var startingAt by mutableLongStateOf(0L)
+        private set
+
     private fun start(pos: Long) {
         pendingStart = pos
+        startingAt = pos
         rememberEngine()
         val e = engine
         if (e == null || e.kind != kind) recreateEngine() else loadInto(e)
@@ -826,6 +831,7 @@ class PlayerController(
         error = null
         clearOwnSubs()
         pendingStart = pos
+        startingAt = pos
         recreateEngine() // the new view's factory loads pendingStart
     }
 
